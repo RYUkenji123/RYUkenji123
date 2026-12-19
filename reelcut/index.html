@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Reelcut · drawing video editor</title>
+  <meta name="theme-color" content="#161614" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@400;600;700;800&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">✎</span> Reelcut <small>drawing videos → Shorts &amp; Reels</small></div>
+    <div class="recipes" id="recipes"></div>
+    <button class="primary" id="exportBtn">Export video</button>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT: media -->
+    <aside class="panel left">
+      <section>
+        <h3>1 · Drawing clips</h3>
+        <p class="hint">Screen recordings or camera footage of the drawing, in order. Long recordings are fine.</p>
+        <label class="drop" id="clipDrop">
+          <input type="file" id="clipInput" accept="video/*" multiple hidden />
+          <span>＋ Add clips</span><small>or drop videos here</small>
+        </label>
+        <ul class="clips" id="clipList"></ul>
+      </section>
+      <section>
+        <h3>2 · Finished artwork</h3>
+        <p class="hint">An export of the final piece. Used for the hook and the reveal.</p>
+        <div class="slot" id="artSlot"></div>
+      </section>
+      <section>
+        <h3>3 · Reference <span class="opt">optional</span></h3>
+        <p class="hint">Shown in the corner while you draw, and for "reference vs mine".</p>
+        <div class="slot" id="refSlot"></div>
+      </section>
+      <section>
+        <h3>4 · Music <span class="opt">optional</span></h3>
+        <div class="slot" id="musicSlot"></div>
+      </section>
+    </aside>
+
+    <!-- CENTER: preview -->
+    <section class="stage">
+      <div class="canvasWrap" id="canvasWrap">
+        <canvas id="preview"></canvas>
+      </div>
+      <div class="transport">
+        <button id="playBtn" class="round" title="Play / pause (space)">▶</button>
+        <span class="time" id="timeLabel">0:00.0 / 0:00.0</span>
+        <label class="chk"><input type="checkbox" id="guidesChk" checked /> safe zones</label>
+      </div>
+      <div class="timeline" id="timeline">
+        <div class="track" id="track"></div>
+        <div class="captrack" id="capTrack"></div>
+        <div class="playhead" id="playhead"></div>
+      </div>
+      <p class="hint center" id="stageHint">Drag on the preview to reposition the clip under the playhead · scroll to zoom (or use the Clip tab)</p>
+    </section>
+
+    <!-- RIGHT: inspector -->
+    <aside class="panel right">
+      <nav class="tabs" id="tabs"></nav>
+      <div id="inspector"></div>
+    </aside>
+  </main>
+
+  <dialog id="exportDlg">
+    <h2>Export</h2>
+    <div id="exportBody"></div>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

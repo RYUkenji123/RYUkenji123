@@ -1,0 +1,449 @@
+// Timeline model and frame renderer. Everything that decides what a frame
+// looks like lives here, so the preview and the export draw identical frames.
+
+export const FORMATS = {
+  "9:16": { w: 1080, h: 1920, label: "9:16 · Shorts / Reels / TikTok" },
+  "4:5": { w: 1080, h: 1350, label: "4:5 · Instagram feed" },
+  "1:1": { w: 1080, h: 1080, label: "1:1 · Square" },
+};
+
+export const TEXT_STYLES = {
+  sketch: { label: "Sketchbook", font: "700 {s}px Caveat, 'Comic Sans MS', cursive", fill: "#2b2420", box: "rgba(251,246,236,0.94)", stroke: null, scale: 1.25 },
+  clean: { label: "Clean", font: "800 {s}px Inter, system-ui, sans-serif", fill: "#ffffff", box: null, stroke: "rgba(0,0,0,0.55)", scale: 1 },
+  serif: { label: "Editorial", font: "italic 600 {s}px Fraunces, Georgia, serif", fill: "#fff8ee", box: null, stroke: "rgba(20,14,8,0.5)", scale: 1.05 },
+  sticker: { label: "Sticker", font: "800 {s}px 'Space Grotesk', Inter, sans-serif", fill: "#1d1a16", box: "#f0a868", stroke: null, scale: 1 },
+};
+
+export const RECIPES = {
+  short30: { label: "Speedpaint · 30s", target: 30, hook: 1.5, reveal: 3.5 },
+  reel15: { label: "Quick reel · 15s", target: 15, hook: 1.2, reveal: 2.5 },
+  process60: { label: "Full process · 60s", target: 60, hook: 2, reveal: 5 },
+};
+
+export function defaultProject() {
+  return {
+    format: "9:16",
+    fps: 30,
+    fit: { mode: "auto", target: 30 },
+    clips: [],
+    finalArt: null, // { name, img }
+    reference: null, // { name, img }
+    hook: { enabled: true, duration: 1.5, text: "wait for it…" },
+    reveal: { enabled: true, duration: 3.5, style: "swipe", text: "the final piece ✨" },
+    overlays: {
+      progress: true,
+      timeBadge: true,
+      timeText: "",
+      handle: "",
+      refPip: true,
+      captions: [], // { id, start, end, text, y }
+    },
+    style: { text: "sketch", accent: "#d98b4a", bg: "#f4ede1" },
+    look: { brightness: 100, contrast: 100, saturation: 100, warmth: 0 },
+    music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5 },
+  };
+}
+
+export function clipSrcLen(c) {
+  return Math.max(0.05, c.out - c.in);
+}
+
+export function buildTimeline(p) {
+  const segs = [];
+  let t = 0;
+  const art = !!p.finalArt;
+  const clips = p.clips.filter((c) => c.ready);
+  const hookOn = p.hook.enabled && art;
+  const revealOn = p.reveal.enabled && (art || clips.length);
+  if (hookOn) {
+    segs.push({ type: "hook", start: 0, dur: p.hook.duration });
+    t += p.hook.duration;
+  }
+  const srcTotal = clips.reduce((s, c) => s + clipSrcLen(c), 0);
+  let autoSpeed = null;
+  if (p.fit.mode === "auto" && srcTotal > 0) {
+    const budget = Math.max(1, p.fit.target - t - (revealOn ? p.reveal.duration : 0));
+    autoSpeed = Math.max(0.25, srcTotal / budget);
+  }
+  const procStart = t;
+  for (const c of clips) {
+    const speed = autoSpeed ?? c.speed;
+    const dur = clipSrcLen(c) / speed;
+    segs.push({ type: "clip", clip: c, start: t, dur, speed });
+    t += dur;
+  }
+  const procEnd = t;
+  if (revealOn) {
+    segs.push({ type: "reveal", start: t, dur: p.reveal.duration });
+    t += p.reveal.duration;
+  }
+  return { segs, total: t, procStart, procEnd, srcTotal, autoSpeed, lastClip: clips[clips.length - 1] || null };
+}
+
+export function segAt(tl, t) {
+  for (const s of tl.segs) if (t < s.start + s.dur) return s;
+  return tl.segs[tl.segs.length - 1] || null;
+}
+
+export function srcTimeFor(seg, t) {
+  const c = seg.clip;
+  return Math.min(c.out - 0.02, Math.max(c.in, c.in + (t - seg.start) * seg.speed));
+}
+
+/** The source time a clip's video must show for output time t, or null if it isn't on screen. */
+export function wantedTimes(tl, t) {
+  const seg = segAt(tl, t);
+  const want = new Map();
+  if (!seg) return want;
+  if (seg.type === "clip") want.set(seg.clip, srcTimeFor(seg, t));
+  else if (seg.type === "reveal" && tl.lastClip) want.set(tl.lastClip, tl.lastClip.out - 0.05);
+  return want;
+}
+
+export function fmtDur(sec) {
+  sec = Math.round(sec);
+  if (sec >= 3600) {
+    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    return m ? `${h}h ${m}m` : `${h} hr${h > 1 ? "s" : ""}`;
+  }
+  if (sec >= 60) {
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return s ? `${m}m ${s}s` : `${m} min`;
+  }
+  return `${sec} sec`;
+}
+
+const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+
+// ---- drawing helpers ----
+
+let blurCanvas = null;
+function softBackdrop(ctx, src, sw, sh, W, H, fallback) {
+  // Cheap, portable blur: draw tiny, then scale up with smoothing.
+  ctx.fillStyle = fallback;
+  ctx.fillRect(0, 0, W, H);
+  if (!src || !sw || !sh) return;
+  if (!blurCanvas) blurCanvas = document.createElement("canvas");
+  const bw = 27, bh = Math.round((27 * H) / W);
+  blurCanvas.width = bw;
+  blurCanvas.height = bh;
+  const b = blurCanvas.getContext("2d");
+  const s = Math.max(bw / sw, bh / sh);
+  b.drawImage(src, (bw - sw * s) / 2, (bh - sh * s) / 2, sw * s, sh * s);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.globalAlpha = 0.85;
+  ctx.drawImage(blurCanvas, -W * 0.05, -H * 0.05, W * 1.1, H * 1.1);
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = fallback;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+function mediaSize(el) {
+  if (!el) return [0, 0];
+  if (el.videoWidth) return [el.videoWidth, el.videoHeight];
+  return [el.naturalWidth || el.width, el.naturalHeight || el.height];
+}
+
+/** Draw a video/image into the frame with fill/fit, zoom, pan and rotation. */
+function drawFramed(ctx, el, fr, W, H, bg, extraZoom = 1) {
+  const [sw0, sh0] = mediaSize(el);
+  if (!sw0) return;
+  const rot = ((fr.rotate || 0) % 360 + 360) % 360;
+  const sideways = rot === 90 || rot === 270;
+  const sw = sideways ? sh0 : sw0, sh = sideways ? sw0 : sh0;
+  const fit = fr.mode === "fit";
+  if (fit) softBackdrop(ctx, el, sw0, sh0, W, H, bg);
+  const base = fit ? Math.min(W / sw, H / sh) : Math.max(W / sw, H / sh);
+  const s = base * (fr.zoom || 1) * extraZoom;
+  const dw = sw * s, dh = sh * s;
+  // pan range is however much overflow there is (or a little drift when fitted)
+  const ox = ((Math.max(0, dw - W) / 2) || W * 0.15) * (fr.x || 0);
+  const oy = ((Math.max(0, dh - H) / 2) || H * 0.15) * (fr.y || 0);
+  ctx.save();
+  ctx.translate(W / 2 + ox, H / 2 + oy);
+  ctx.rotate((rot * Math.PI) / 180);
+  const w = sw0 * s, h = sh0 * s;
+  ctx.drawImage(el, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+function coverInto(ctx, el, x, y, w, h, zoom = 1) {
+  const [sw, sh] = mediaSize(el);
+  if (!sw) return;
+  const s = Math.max(w / sw, h / sh) * zoom;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.drawImage(el, x + (w - sw * s) / 2, y + (h - sh * s) / 2, sw * s, sh * s);
+  ctx.restore();
+}
+
+function lookFilter(look) {
+  const b = look.brightness, c = look.contrast, s = look.saturation;
+  if (b === 100 && c === 100 && s === 100) return "none";
+  return `brightness(${b}%) contrast(${c}%) saturate(${s}%)`;
+}
+
+function applyWarmth(ctx, W, H, warmth) {
+  if (!warmth) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "soft-light";
+  ctx.globalAlpha = Math.min(1, Math.abs(warmth) / 100) * 0.6;
+  ctx.fillStyle = warmth > 0 ? "#ff9a3c" : "#3c8cff";
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function wrap(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text).split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/)) {
+      const test = line ? line + " " + word : word;
+      if (ctx.measureText(test).width > maxW && line) {
+        out.push(line);
+        line = word;
+      } else line = test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** Text block centred at (cx, cy). `size` is relative to frame width. */
+export function drawText(ctx, text, cx, cy, W, styleKey, opts = {}) {
+  if (!text) return;
+  const st = TEXT_STYLES[styleKey] || TEXT_STYLES.sketch;
+  const size = Math.round(W * (opts.size || 0.072) * st.scale);
+  ctx.save();
+  ctx.globalAlpha = opts.alpha ?? 1;
+  ctx.font = st.font.replace("{s}", size);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const lines = wrap(ctx, text, W * 0.8);
+  const lh = size * 1.12;
+  const totalH = lh * lines.length;
+  const y0 = cy - totalH / 2 + lh / 2;
+  const box = opts.box ?? st.box;
+  if (box) {
+    const padX = size * 0.45, padY = size * 0.22;
+    lines.forEach((ln, i) => {
+      const w = ctx.measureText(ln).width + padX * 2;
+      ctx.fillStyle = box;
+      roundRect(ctx, cx - w / 2, y0 + i * lh - lh / 2 - padY / 2, w, lh + padY, size * 0.28);
+      ctx.fill();
+    });
+  }
+  lines.forEach((ln, i) => {
+    const y = y0 + i * lh;
+    if (st.stroke) {
+      ctx.shadowColor = st.stroke;
+      ctx.shadowBlur = size * 0.35;
+      ctx.shadowOffsetY = size * 0.05;
+    }
+    ctx.fillStyle = opts.fill || st.fill;
+    ctx.fillText(ln, cx, y);
+  });
+  ctx.restore();
+}
+
+function pill(ctx, text, x, y, W, accent, align = "left") {
+  const size = Math.round(W * 0.034);
+  ctx.save();
+  ctx.font = `700 ${size}px Inter, system-ui, sans-serif`;
+  ctx.textBaseline = "middle";
+  const w = ctx.measureText(text).width + size * 1.3, h = size * 1.9;
+  const x0 = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+  ctx.fillStyle = "rgba(24,20,16,0.62)";
+  roundRect(ctx, x0, y, w, h, h / 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff6ea";
+  ctx.textAlign = "left";
+  ctx.fillText(text, x0 + size * 0.65, y + h / 2 + 1);
+  ctx.restore();
+  return h;
+}
+
+/**
+ * Render output time t. `guides` draws platform safe zones (preview only).
+ */
+export function renderFrame(ctx, p, tl, t, { guides = false } = {}) {
+  const { w: W, h: H } = FORMATS[p.format];
+  const bg = p.style.bg;
+  ctx.save();
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const seg = segAt(tl, t);
+  const art = p.finalArt?.img;
+  const filter = lookFilter(p.look);
+  const artFrame = { mode: "fit", zoom: 1, x: 0, y: 0, rotate: 0 };
+
+  if (!seg) {
+    drawText(ctx, "Add your drawing clips →", W / 2, H / 2, W, "clean", { fill: "#8a8174", box: null });
+    ctx.restore();
+    return;
+  }
+
+  const local = t - seg.start;
+  const k = seg.dur ? local / seg.dur : 0;
+
+  ctx.filter = filter;
+  if (seg.type === "hook") {
+    drawFramed(ctx, art, artFrame, W, H, bg, 1.12 - 0.08 * ease(k));
+  } else if (seg.type === "clip") {
+    drawFramed(ctx, seg.clip.el, seg.clip.framing, W, H, bg);
+  } else if (seg.type === "reveal") {
+    const last = tl.lastClip;
+    const kb = 1 + 0.07 * ease(k);
+    const style = art ? p.reveal.style : "hold";
+    if (style === "swipe" && last) {
+      drawFramed(ctx, last.el, last.framing, W, H, bg);
+      const edge = ease(Math.min(1, local / 0.9)) * W;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, edge, H);
+      ctx.clip();
+      drawFramed(ctx, art, artFrame, W, H, bg, kb);
+      ctx.restore();
+      if (edge < W) {
+        ctx.filter = "none";
+        ctx.fillStyle = "#fffaf1";
+        ctx.fillRect(edge - 4, 0, 8, H);
+      }
+    } else if (style === "compare" && p.reference?.img) {
+      coverInto(ctx, p.reference.img, 0, 0, W, H / 2);
+      coverInto(ctx, art, 0, H / 2, W, H / 2, kb);
+      ctx.filter = "none";
+      ctx.fillStyle = "#fffaf1";
+      ctx.fillRect(0, H / 2 - 4, W, 8);
+      pill(ctx, "reference", W * 0.05, H * 0.43, W);
+      pill(ctx, "mine", W * 0.05, H * 0.93 - W * 0.065, W);
+    } else if (style === "flash" && last && art) {
+      if (local < 0.35) drawFramed(ctx, last.el, last.framing, W, H, bg);
+      else drawFramed(ctx, art, artFrame, W, H, bg, kb);
+      const f = Math.max(0, 1 - Math.abs(local - 0.35) / 0.35);
+      ctx.filter = "none";
+      ctx.fillStyle = `rgba(255,252,245,${f})`;
+      ctx.fillRect(0, 0, W, H);
+    } else if (art) {
+      if (last && local < 0.6) drawFramed(ctx, last.el, last.framing, W, H, bg);
+      ctx.globalAlpha = last ? ease(local / 0.6) : 1;
+      drawFramed(ctx, art, artFrame, W, H, bg, kb);
+      ctx.globalAlpha = 1;
+    } else if (last) {
+      drawFramed(ctx, last.el, last.framing, W, H, bg, kb);
+    }
+  }
+  ctx.filter = "none";
+  applyWarmth(ctx, W, H, p.look.warmth);
+
+  // ---- overlays ----
+  const ov = p.overlays;
+  const textStyle = p.style.text;
+  const inProcess = seg.type === "clip";
+
+  if (inProcess && ov.refPip && p.reference?.img) {
+    const img = p.reference.img;
+    const [iw, ih] = mediaSize(img);
+    const pw = W * 0.26, ph = (pw * ih) / iw;
+    const x = W - pw - W * 0.05, y = H * 0.12;
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.35)";
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = "#fffaf1";
+    roundRect(ctx, x - 8, y - 8, pw + 16, ph + 16, 18);
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    roundRect(ctx, x, y, pw, ph, 12);
+    ctx.clip();
+    ctx.drawImage(img, x, y, pw, ph);
+    ctx.restore();
+  }
+
+  if (inProcess && ov.timeBadge) {
+    const real = tl.srcTotal;
+    const text = ov.timeText || `${fmtDur(real)} → ${fmtDur(tl.procEnd - tl.procStart)}`;
+    pill(ctx, "⏱ " + text, W * 0.05, H * 0.12, W);
+  }
+
+  if (inProcess && ov.progress) {
+    const pk = (t - tl.procStart) / Math.max(0.01, tl.procEnd - tl.procStart);
+    const y = H * (p.format === "9:16" ? 0.775 : 0.9), x0 = W * 0.08, bw = W * 0.84, bh = Math.max(6, W * 0.009);
+    ctx.save();
+    ctx.fillStyle = "rgba(255,250,240,0.45)";
+    roundRect(ctx, x0, y, bw, bh, bh / 2);
+    ctx.fill();
+    ctx.fillStyle = p.style.accent;
+    roundRect(ctx, x0, y, Math.max(bh, bw * pk), bh, bh / 2);
+    ctx.fill();
+    // little pencil tip riding the bar
+    const px = x0 + bw * pk;
+    ctx.font = `${Math.round(W * 0.05)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("✏️", px, y - 2);
+    ctx.restore();
+  }
+
+  if (seg.type === "hook" && p.hook.text) {
+    const a = Math.min(1, local / 0.25);
+    drawText(ctx, p.hook.text, W / 2, H * 0.72, W, textStyle, { alpha: a, size: 0.085 });
+  }
+  if (seg.type === "reveal" && p.reveal.text) {
+    const a = ease((local - 0.7) / 0.4);
+    if (a > 0) drawText(ctx, p.reveal.text, W / 2, H * 0.74, W, textStyle, { alpha: a, size: 0.08 });
+  }
+  for (const c of ov.captions) {
+    if (t >= c.start && t < c.end && c.text) {
+      const a = Math.min(1, (t - c.start) / 0.2, (c.end - t) / 0.2);
+      drawText(ctx, c.text, W / 2, H * (c.y ?? 0.68), W, textStyle, { alpha: a });
+    }
+  }
+  if (ov.handle) {
+    ctx.save();
+    ctx.font = `600 ${Math.round(W * 0.032)}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(255,250,240,0.85)";
+    ctx.shadowColor = "rgba(0,0,0,0.5)";
+    ctx.shadowBlur = 8;
+    ctx.fillText(ov.handle, W / 2, H * 0.06);
+    ctx.restore();
+  }
+
+  if (guides) drawGuides(ctx, p, W, H);
+  ctx.restore();
+}
+
+function drawGuides(ctx, p, W, H) {
+  ctx.save();
+  ctx.fillStyle = "rgba(217,120,106,0.16)";
+  ctx.strokeStyle = "rgba(217,120,106,0.7)";
+  ctx.setLineDash([14, 10]);
+  ctx.lineWidth = 3;
+  if (p.format === "9:16") {
+    // Where Shorts/Reels put the caption, buttons and title bar.
+    const top = H * 0.07, bottom = H * 0.2, right = W * 0.15;
+    ctx.fillRect(0, 0, W, top);
+    ctx.fillRect(0, H - bottom, W, bottom);
+    ctx.fillRect(W - right, top, right, H - top - bottom);
+    ctx.strokeRect(W * 0.04, top, W - right - W * 0.04, H - top - bottom);
+  } else {
+    ctx.strokeRect(W * 0.05, H * 0.05, W * 0.9, H * 0.9);
+  }
+  ctx.restore();
+}

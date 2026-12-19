@@ -2,6 +2,8 @@
 
 An AI-powered drawing learning studio. DrawLab breaks reference images into shapes, 3D forms, values, perspective and proportions, then teaches you how to draw them step by step.
 
+Also in this repository: **[Reelcut](reelcut/)**, a browser editor for turning drawing recordings into Shorts and Reels.
+
 ## Features
 
 | Area | What it does | How it works |
