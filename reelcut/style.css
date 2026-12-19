@@ -138,3 +138,4 @@ dialog video { width: 100%; max-height: 50vh; border-radius: 10px; background: #
   .recipes { order: 3; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; }
   .recipes button { white-space: nowrap; }
 }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 16px; z-index: 50; box-shadow: 0 10px 30px rgba(0,0,0,.5); max-width: 90vw; }

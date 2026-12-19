@@ -22,6 +22,15 @@ let uid = 1;
 const canvas = $("preview");
 const ctx = canvas.getContext("2d", { alpha: false });
 const musicEl = new Audio();
+// When hosted as a Claude artifact, plain downloads are blocked; the platform offers a save prompt instead.
+let platformDownloads = null;
+try { window.claude?.use?.("downloads").then((d) => (platformDownloads = d)).catch(() => {}); } catch {}
+
+function toast(msg) {
+  const el = h("div", { class: "toast" }, msg);
+  document.body.append(el);
+  setTimeout(() => el.remove(), 4500);
+}
 musicEl.preload = "auto";
 
 // ---------- helpers ----------
@@ -133,7 +142,7 @@ async function addClips(files) {
       clip.ready = true;
       if (!selId) selId = clip.id;
     } catch (e) {
-      alert(e.message + ". Try an MP4 (H.264) or WebM file.");
+      toast(e.message + ". Try an MP4 (H.264) or WebM file.");
       p.clips = p.clips.filter((c) => c !== clip);
     }
     changed({ media: true, inspector: true });
@@ -577,7 +586,7 @@ $("recipes").replaceChildren(
 // ---------- export ----------
 const dlg = $("exportDlg");
 $("exportBtn").onclick = async () => {
-  if (!tl.segs.length) return alert("Add at least one drawing clip (or the finished artwork) first.");
+  if (!tl.segs.length) return toast("Add at least one drawing clip (or the finished artwork) first.");
   setPlaying(false);
   const signal = { cancelled: false };
   const bar = h("div");
@@ -602,7 +611,12 @@ $("exportBtn").onclick = async () => {
       h("p", { class: "hint" }, "Upload as a Short (YouTube) or Reel (Instagram). Add trending audio in the app if you exported without music."),
       h("div", { class: "dlg-actions" },
         h("button", { onclick: () => dlg.close() }, "Close"),
-        h("a", { href: url, download: name }, h("button", { class: "primary" }, "Download"))
+        platformDownloads
+          ? h("button", { class: "primary", onclick: async (e) => {
+              try { await platformDownloads.save({ filename: name, data: res.blob }); e.target.textContent = "Saved ✓"; }
+              catch (err) { if (err?.code !== "declined") toast(`Couldn't save: ${err?.message || err?.code || err}`); }
+            } }, "Download")
+          : h("a", { href: url, download: name }, h("button", { class: "primary" }, "Download"))
       )
     );
   } catch (e) {
