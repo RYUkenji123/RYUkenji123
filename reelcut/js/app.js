@@ -67,7 +67,7 @@ function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
     if (!s) return;
-    for (const k of ["format", "fps", "fit", "hook", "reveal", "overlays", "style", "look", "music"]) {
+    for (const k of ["format", "fps", "fit", "title", "hook", "reveal", "overlays", "style", "look", "music"]) {
       if (s[k] != null) p[k] = typeof s[k] === "object" ? { ...p[k], ...s[k] } : s[k];
     }
   } catch {}
@@ -435,17 +435,20 @@ function clipView() {
   const c = selClip();
   if (!c) return h("div", { class: "empty" }, "Add a drawing clip, then select it here to trim, speed up and frame it.");
   if (!c.ready) return h("div", { class: "empty" }, "Loading clip…");
-  const seg = tl.segs.find((s) => s.type === "clip" && s.clip === c);
-  const auto = p.fit.mode === "auto";
+  const segs = tl.segs.filter((s) => s.type === "clip" && s.clip === c);
+  const first = segs[0], lastSeg = segs[segs.length - 1];
+  const seg = segs.find((s) => t >= s.start && t < s.start + s.dur) || first;
+  const onScreen = segs.reduce((n, s) => n + s.dur, 0);
+  const auto = p.fit.mode !== "manual";
   const step = c.duration > 600 ? 1 : 0.1;
-  const jumpTo = (which) => seg && seek(which === "in" ? seg.start + 0.001 : seg.start + seg.dur - 0.01);
+  const jumpTo = (which) => seg && seek(which === "in" ? first.start + 0.001 : lastSeg.start + lastSeg.dur - 0.01);
   const here = seg && t >= seg.start && t < seg.start + seg.dur ? srcTimeFor(seg, t) : null;
   return [
     h("h3", { style: "margin-bottom:10px" }, c.name),
     h("div", { class: "card" },
       h("div", { class: "stat" }, "Recording", h("b", {}, fmtDur(c.duration))),
       h("div", { class: "stat" }, "Used", h("b", {}, fmtDur(clipSrcLen(c)))),
-      h("div", { class: "stat" }, "On screen", h("b", {}, `${seg ? seg.dur.toFixed(1) : 0}s at ${seg ? (seg.speed < 10 ? seg.speed.toFixed(1) : Math.round(seg.speed)) : 0}×`))
+      h("div", { class: "stat" }, "On screen", h("b", {}, `${onScreen.toFixed(1)}s${segs.length > 1 ? ` in ${segs.length} shots` : ""} at ${seg ? (seg.speed < 10 ? seg.speed.toFixed(1) : Math.round(seg.speed)) : 0}×`))
     ),
     slider({ label: "Start", min: 0, max: c.duration, step, value: c.in, fmt: fmtClock, oninput: (v) => { c.in = Math.min(v, c.out - 0.5); changed(); jumpTo("in"); }, onchange: () => changed({ media: true, inspector: true }) }),
     slider({ label: "End", min: 0, max: c.duration, step, value: c.out, fmt: fmtClock, oninput: (v) => { c.out = Math.max(v, c.in + 0.5); changed(); jumpTo("out"); }, onchange: () => changed({ media: true, inspector: true }) }),
@@ -473,7 +476,8 @@ const speedToSlider = (s) => Math.round((Math.log(s / 0.5) / Math.log(400)) * 10
 const fmtSpeed = (s) => (s < 10 ? s.toFixed(1) : Math.round(s));
 
 function paceView() {
-  const auto = p.fit.mode === "auto";
+  const auto = p.fit.mode !== "manual", cuts = p.fit.mode === "cuts";
+  const shots = tl.segs.filter((s) => s.type === "clip").length;
   const hasArt = !!p.finalArt;
   return [
     h("div", { class: "card" },
@@ -482,10 +486,14 @@ function paceView() {
       tl.autoSpeed && h("div", { class: "stat" }, "Timelapse speed", h("b", {}, `${fmtSpeed(tl.autoSpeed)}×`))
     ),
     tl.total > 60 && h("div", { class: "note warn" }, "Over 60 seconds: Instagram may not treat this as a Reel and older Shorts limits were 60s. Shorter usually holds attention better."),
-    field("Length", choice({ auto: "Fit to length", manual: "Manual speeds" }, p.fit.mode, (m) => { p.fit.mode = m; changed({ inspector: true }); })),
+    field("Length", choice({ cuts: "Jump cuts", auto: "Timelapse", manual: "Manual" }, p.fit.mode, (m) => { p.fit.mode = m; changed({ inspector: true }); })),
     auto && field("Target length",
       choice({ 15: "15s", 30: "30s", 45: "45s", 60: "60s" }, String(p.fit.target), (v) => { p.fit.target = +v; changed({ inspector: true }); })),
     auto && slider({ label: "Fine-tune", min: 6, max: 180, step: 1, value: p.fit.target, fmt: (v) => `${v}s`, oninput: (v) => { p.fit.target = v; changed(); } }),
+    cuts && h("p", { class: "hint" }, `${shots} short shots picked evenly through your footage, in order, so people can actually see your hand working.`),
+    cuts && slider({ label: "Shot length", min: 0.8, max: 6, step: 0.1, value: p.fit.shotLen, fmt: (v) => `${v.toFixed(1)}s`, oninput: (v) => { p.fit.shotLen = v; changed(); }, onchange: () => renderInspector() }),
+    cuts && slider({ label: "Shot speed (at most)", min: 1, max: 16, step: 0.5, value: p.fit.cutSpeed, fmt: (v) => `${v}×`, oninput: (v) => { p.fit.cutSpeed = v; changed(); } }),
+    cuts && toggle("Alternate wide shots and close-ups", p.fit.punch, (v) => { p.fit.punch = v; changed(); }),
     h("h3", { style: "margin:16px 0 8px" }, "Hook (first seconds)"),
     !hasArt && h("div", { class: "note" }, "Add the finished artwork (left panel) to open with it. Showing the result first, then how you got there, is the classic hook."),
     toggle("Open with the finished piece", p.hook.enabled, (v) => { p.hook.enabled = v; changed({ inspector: true }); }),
@@ -504,13 +512,21 @@ function textView() {
   return [
     field("Text style", h("div", { class: "seg-btns" }, ...Object.entries(TEXT_STYLES).map(([k, s]) =>
       h("button", { class: p.style.text === k ? "on" : "", style: `font:${s.font.replace("{s}", 14)}`, onclick: () => { p.style.text = k; changed({ inspector: true }); } }, s.label)))),
-    textField("Hook text", p.hook.text, (v) => { p.hook.text = v; changed(); }, { placeholder: "e.g. 10 hours in 30 seconds" }),
-    textField("Reveal text", p.reveal.text, (v) => { p.reveal.text = v; changed(); }, { placeholder: "e.g. what do you think?" }),
+    h("h3", { style: "margin:16px 0 8px" }, "Series title"),
+    toggle("Big title over the opening shot", p.title.enabled, (v) => { p.title.enabled = v; changed({ inspector: true }); }),
+    p.title.enabled && textField("Title", p.title.text, (v) => { p.title.text = v; changed(); }, { area: true, placeholder: "e.g. 30 days of drawing faces" }),
+    p.title.enabled && textField("Small line under it", p.title.sub, (v) => { p.title.sub = v; changed(); }, { placeholder: "e.g. day 4" }),
+    p.title.enabled && slider({ label: "Title stays for", min: 1, max: 8, step: 0.1, value: p.title.duration, fmt: (v) => `${v.toFixed(1)}s`, oninput: (v) => { p.title.duration = v; changed(); } }),
+    p.title.enabled && slider({ label: "Title height", min: 0.12, max: 0.75, step: 0.01, value: p.title.y, fmt: (v) => `${Math.round(v * 100)}%`, oninput: (v) => { p.title.y = v; changed(); } }),
+    p.hook.enabled && textField("Hook text", p.hook.text, (v) => { p.hook.text = v; changed(); }, { placeholder: "e.g. 10 hours in 30 seconds" }),
+    p.reveal.enabled && textField("Reveal text", p.reveal.text, (v) => { p.reveal.text = v; changed(); }, { placeholder: "e.g. what do you think?" }),
     textField("Handle / watermark", ov.handle, (v) => { ov.handle = v; changed(); }, { placeholder: "@yourname" }),
     toggle("Time badge while drawing", ov.timeBadge, (v) => { ov.timeBadge = v; changed({ inspector: true }); }),
     ov.timeBadge && textField("Badge text", ov.timeText, (v) => { ov.timeText = v; changed(); }, { placeholder: `auto: ${fmtDur(tl.srcTotal)} → ${fmtDur(tl.procEnd - tl.procStart)}` }),
     h("h3", { style: "margin:16px 0 8px" }, "Captions"),
-    h("p", { class: "hint" }, "Short lines that pop up during the process: tips, what you're doing, materials."),
+    h("p", { class: "hint" }, "Write your thoughts one per line and they'll be spaced through the video for you."),
+    thoughtsBox(),
+    slider({ label: "Caption size", min: 0.03, max: 0.11, step: 0.002, value: p.style.capSize, fmt: (v) => `${Math.round(v * 1000)}`, oninput: (v) => { p.style.capSize = v; changed(); } }),
     ...ov.captions.map((c) => h("div", { class: "card" },
       textField("", c.text, (v) => { c.text = v; changed(); }, { area: true }),
       h("div", { class: "row" },
@@ -530,6 +546,18 @@ function textView() {
   ];
 }
 
+function thoughtsBox() {
+  const box = h("textarea", { id: "thoughts", rows: 4, placeholder: "the eyes were too high, so I redrew them\nstill not sure about the nose\nmuch better" });
+  box.value = p.overlays.captions.map((c) => c.text).join("\n");
+  return h("div", { class: "field" }, box, h("button", { style: "margin-top:6px;width:100%", onclick: () => {
+    const lines = box.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    const from = tl.procStart + (p.title.enabled ? p.title.duration + 0.3 : 0.5);
+    const slot = Math.max(0.5, tl.procEnd - from) / Math.max(1, lines.length);
+    p.overlays.captions = lines.map((text, i) => ({ id: uid++, text, y: 0.74, start: from + i * slot, end: from + i * slot + Math.min(slot * 0.9, Math.max(1.6, text.length * 0.075)) }));
+    changed({ inspector: true });
+  } }, "Spread through the video"));
+}
+
 function lookView() {
   const ov = p.overlays;
   const accents = ["#d98b4a", "#e2617a", "#6a9de2", "#8fb58a", "#b18ae2", "#f2c14e"];
@@ -540,7 +568,9 @@ function lookView() {
     field("Frame rate", choice({ 30: "30 fps", 60: "60 fps" }, String(p.fps), (v) => { p.fps = +v; changed({ inspector: true }); })),
     h("h3", { style: "margin:16px 0 8px" }, "Overlays"),
     toggle("Progress bar while drawing", ov.progress, (v) => { ov.progress = v; changed(); }),
-    toggle("Reference in the corner", ov.refPip, (v) => { ov.refPip = v; changed(); }),
+    toggle("Reference in the corner", ov.refPip, (v) => { ov.refPip = v; changed({ inspector: true }); }),
+    ov.refPip && slider({ label: "Show reference for", min: 0, max: 20, step: 0.5, value: ov.refSeconds, fmt: (v) => (v ? `${v}s` : "whole process"), oninput: (v) => { ov.refSeconds = v; changed(); } }),
+    ov.refPip && textField("Reference label", ov.refLabel, (v) => { ov.refLabel = v; changed(); }, { placeholder: "e.g. reference" }),
     field("Accent colour", h("div", { class: "swatches" }, ...accents.map((c) =>
       h("button", { class: p.style.accent === c ? "on" : "", style: `background:${c}`, title: c, onclick: () => { p.style.accent = c; changed({ inspector: true }); } })))),
     field("Background (behind fitted footage)", h("div", { class: "swatches" }, ...bgs.map((c) =>
@@ -572,9 +602,22 @@ function musicView() {
 }
 
 // ---------- recipes ----------
+function diaryStyle() {
+  Object.assign(p.fit, { mode: "cuts", target: 30, shotLen: 2.5, cutSpeed: 3, punch: true });
+  Object.assign(p.style, { text: "diary", capSize: 0.048 });
+  Object.assign(p.title, { enabled: true, text: p.title.text || "learning to draw faces", sub: p.title.sub || "part 1", duration: 3, y: 0.3 });
+  Object.assign(p.overlays, { progress: false, timeBadge: false, refPip: true, refSeconds: 4, refLabel: "reference" });
+  p.hook.enabled = false;
+  Object.assign(p.reveal, { enabled: true, style: "fade", duration: 3, text: "" });
+  for (const c of p.clips) c.framing.mode = "fill"; // full-frame footage, no blurred borders
+  tab = "text";
+  changed({ inspector: true });
+}
 $("recipes").replaceChildren(
+  h("button", { class: "on", onclick: diaryStyle }, "Art diary"),
   ...Object.entries(RECIPES).map(([k, r]) => h("button", { onclick: () => {
-    p.fit = { mode: "auto", target: r.target };
+    Object.assign(p.fit, { mode: "auto", target: r.target });
+    p.title.enabled = false;
     p.hook.duration = r.hook;
     p.reveal.duration = r.reveal;
     p.hook.enabled = p.reveal.enabled = true;

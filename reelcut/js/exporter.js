@@ -5,7 +5,7 @@
 // MediaRecorder capture where WebCodecs isn't available.
 
 import { Muxer, ArrayBufferTarget } from "../vendor/mp4-muxer.mjs";
-import { FORMATS, buildTimeline, renderFrame, wantedTimes } from "./engine.js";
+import { FORMATS, TEXT_STYLES, buildTimeline, renderFrame, wantedTimes } from "./engine.js";
 
 export function seekVideo(v, time) {
   return new Promise((resolve) => {
@@ -94,7 +94,8 @@ export function canFastExport() {
  * @returns {Promise<{blob: Blob, ext: string, note?: string}>}
  */
 export async function exportVideo(p, onProgress, signal) {
-  if (document.fonts?.ready) await document.fonts.ready;
+  // canvas text doesn't trigger web-font loading by itself
+  await document.fonts?.load(TEXT_STYLES[p.style.text].font.replace("{s}", 40)).catch(() => {});
   return canFastExport() ? exportWebCodecs(p, onProgress, signal) : exportRealtime(p, onProgress, signal);
 }
 

@@ -8,6 +8,8 @@ export const FORMATS = {
 };
 
 export const TEXT_STYLES = {
+  diary: { label: "Diary", font: "400 {s}px 'Instrument Serif', 'Times New Roman', serif", fill: "#ffffff", box: null, stroke: "rgba(0,0,0,0.75)", scale: 1.1 },
+  label: { label: "Label", font: "400 {s}px 'Instrument Serif', 'Times New Roman', serif", fill: "#ffffff", box: "#000000", stroke: null, scale: 1.05 },
   sketch: { label: "Sketchbook", font: "700 {s}px Caveat, 'Comic Sans MS', cursive", fill: "#2b2420", box: "rgba(251,246,236,0.94)", stroke: null, scale: 1.25 },
   clean: { label: "Clean", font: "800 {s}px Inter, system-ui, sans-serif", fill: "#ffffff", box: null, stroke: "rgba(0,0,0,0.55)", scale: 1 },
   serif: { label: "Editorial", font: "italic 600 {s}px Fraunces, Georgia, serif", fill: "#fff8ee", box: null, stroke: "rgba(20,14,8,0.5)", scale: 1.05 },
@@ -24,7 +26,9 @@ export function defaultProject() {
   return {
     format: "9:16",
     fps: 30,
-    fit: { mode: "auto", target: 30 },
+    // mode: auto (one even timelapse) | cuts (short shots sampled across the footage) | manual
+    fit: { mode: "auto", target: 30, shotLen: 2.5, cutSpeed: 3, punch: true },
+    title: { enabled: false, text: "", sub: "", duration: 3, y: 0.3 }, // over the opening footage
     clips: [],
     finalArt: null, // { name, img }
     reference: null, // { name, img }
@@ -36,9 +40,11 @@ export function defaultProject() {
       timeText: "",
       handle: "",
       refPip: true,
+      refSeconds: 0, // 0 = the whole process
+      refLabel: "",
       captions: [], // { id, start, end, text, y }
     },
-    style: { text: "sketch", accent: "#d98b4a", bg: "#f4ede1" },
+    style: { text: "sketch", capSize: 0.072, accent: "#d98b4a", bg: "#f4ede1" },
     look: { brightness: 100, contrast: 100, saturation: 100, warmth: 0 },
     music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5 },
   };
@@ -66,6 +72,13 @@ export function buildTimeline(p) {
     autoSpeed = Math.max(0.25, srcTotal / budget);
   }
   const procStart = t;
+  if (p.fit.mode === "cuts" && srcTotal > 0) {
+    const budget = Math.max(1, p.fit.target - t - (revealOn ? p.reveal.duration : 0));
+    for (const s of planCuts(clips, srcTotal, budget, p.fit)) {
+      segs.push({ type: "clip", start: t, ...s });
+      t += s.dur;
+    }
+  } else
   for (const c of clips) {
     const speed = autoSpeed ?? c.speed;
     const dur = clipSrcLen(c) / speed;
@@ -80,6 +93,28 @@ export function buildTimeline(p) {
   return { segs, total: t, procStart, procEnd, srcTotal, autoSpeed, lastClip: clips[clips.length - 1] || null };
 }
 
+/**
+ * Jump-cut plan: spread short shots across the footage in order, so the
+ * drawing still progresses but each shot plays at a watchable speed.
+ */
+function planCuts(clips, srcTotal, budget, fit) {
+  const n = Math.max(clips.length, Math.round(budget / fit.shotLen));
+  const counts = clips.map((c) => Math.max(1, Math.round((n * clipSrcLen(c)) / srcTotal)));
+  const each = budget / counts.reduce((a, b) => a + b, 0);
+  const out = [];
+  clips.forEach((clip, i) => {
+    const k = counts[i], slot = clipSrcLen(clip) / k;
+    const speed = Math.max(0.5, Math.min(fit.cutSpeed, slot / each));
+    const src = Math.min(slot, each * speed);
+    for (let j = 0; j < k; j++) {
+      // first shot starts at the clip's start, last one finishes at its end
+      const from = clip.in + j * slot + (slot - src) * (k > 1 ? j / (k - 1) : 1);
+      out.push({ clip, from, to: from + src, dur: src / speed, speed, zoom: fit.punch && out.length % 2 ? 1.3 : 1 });
+    }
+  });
+  return out;
+}
+
 export function segAt(tl, t) {
   for (const s of tl.segs) if (t < s.start + s.dur) return s;
   return tl.segs[tl.segs.length - 1] || null;
@@ -87,7 +122,8 @@ export function segAt(tl, t) {
 
 export function srcTimeFor(seg, t) {
   const c = seg.clip;
-  return Math.min(c.out - 0.02, Math.max(c.in, c.in + (t - seg.start) * seg.speed));
+  const from = seg.from ?? c.in, to = seg.to ?? c.out;
+  return Math.max(from, Math.min(to - 0.02, from + (t - seg.start) * seg.speed));
 }
 
 /** The source time a clip's video must show for output time t, or null if it isn't on screen. */
@@ -259,6 +295,7 @@ export function drawText(ctx, text, cx, cy, W, styleKey, opts = {}) {
     ctx.fillText(ln, cx, y);
   });
   ctx.restore();
+  return totalH;
 }
 
 function pill(ctx, text, x, y, W, accent, align = "left") {
@@ -305,7 +342,7 @@ export function renderFrame(ctx, p, tl, t, { guides = false } = {}) {
   if (seg.type === "hook") {
     drawFramed(ctx, art, artFrame, W, H, bg, 1.12 - 0.08 * ease(k));
   } else if (seg.type === "clip") {
-    drawFramed(ctx, seg.clip.el, seg.clip.framing, W, H, bg);
+    drawFramed(ctx, seg.clip.el, seg.clip.framing, W, H, bg, seg.zoom || 1);
   } else if (seg.type === "reveal") {
     const last = tl.lastClip;
     const kb = 1 + 0.07 * ease(k);
@@ -356,7 +393,10 @@ export function renderFrame(ctx, p, tl, t, { guides = false } = {}) {
   const textStyle = p.style.text;
   const inProcess = seg.type === "clip";
 
-  if (inProcess && ov.refPip && p.reference?.img) {
+  const procT = t - tl.procStart;
+  // the reference waits for the title to leave so they never overlap
+  const refT = procT - (p.title.enabled ? p.title.duration : 0);
+  if (inProcess && ov.refPip && p.reference?.img && refT >= 0 && (!ov.refSeconds || refT < ov.refSeconds)) {
     const img = p.reference.img;
     const [iw, ih] = mediaSize(img);
     const pw = W * 0.26, ph = (pw * ih) / iw;
@@ -372,6 +412,17 @@ export function renderFrame(ctx, p, tl, t, { guides = false } = {}) {
     ctx.clip();
     ctx.drawImage(img, x, y, pw, ph);
     ctx.restore();
+    if (ov.refLabel) {
+      ctx.save();
+      ctx.font = `400 ${Math.round(W * 0.03)}px ui-monospace, Menlo, monospace`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.shadowColor = "rgba(0,0,0,0.6)";
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = "#fff";
+      ctx.fillText(ov.refLabel, x - W * 0.04, y + ph / 2);
+      ctx.restore();
+    }
   }
 
   if (inProcess && ov.timeBadge) {
@@ -407,10 +458,15 @@ export function renderFrame(ctx, p, tl, t, { guides = false } = {}) {
     const a = ease((local - 0.7) / 0.4);
     if (a > 0) drawText(ctx, p.reveal.text, W / 2, H * 0.74, W, textStyle, { alpha: a, size: 0.08 });
   }
+  if (inProcess && p.title.enabled && procT < p.title.duration) {
+    const a = Math.min(1, (p.title.duration - procT) / 0.3); // on from frame one, so it works as the cover
+    const lines = drawText(ctx, p.title.text, W / 2, H * p.title.y, W, textStyle, { alpha: a, size: 0.115 });
+    if (p.title.sub) drawText(ctx, p.title.sub, W / 2, H * p.title.y + (lines || 0) / 2 + W * 0.055, W, textStyle, { alpha: a, size: 0.06 });
+  }
   for (const c of ov.captions) {
     if (t >= c.start && t < c.end && c.text) {
       const a = Math.min(1, (t - c.start) / 0.2, (c.end - t) / 0.2);
-      drawText(ctx, c.text, W / 2, H * (c.y ?? 0.68), W, textStyle, { alpha: a });
+      drawText(ctx, c.text, W / 2, H * (c.y ?? 0.68), W, textStyle, { alpha: a, size: p.style.capSize });
     }
   }
   if (ov.handle) {

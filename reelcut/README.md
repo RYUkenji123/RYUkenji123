@@ -10,6 +10,10 @@ Everything runs in the browser. Nothing is uploaded; there's no server and no ac
 2. **Process**: your recordings as a timelapse, sped up automatically so the whole video lands on your target length. A time badge ("6 hrs → 25 sec"), a progress bar and your reference in the corner keep it watchable.
 3. **Reveal**: end on the finished piece with a swipe, fade, flash or reference-vs-mine split.
 
+## Art diary style
+
+A quieter alternative, one tap in the top bar: full-frame footage in short jump cuts (alternating wide and close), a large serif series title over the opening shot, the reference shown for a few seconds after the title, and small captions with your thoughts. Type the thoughts one per line and they are spaced through the video. No badges or progress bar.
+
 ## Features
 
 - Several clips in order, each with trim, rotation, fill/fit framing (blurred backdrop for landscape footage), zoom and pan. Drag on the preview to reposition.
