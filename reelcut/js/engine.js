@@ -27,7 +27,7 @@ export function defaultProject() {
     format: "9:16",
     fps: 30,
     // mode: auto (one even timelapse) | cuts (short shots sampled across the footage) | manual
-    fit: { mode: "auto", target: 30, shotLen: 2.5, cutSpeed: 3, punch: true },
+    fit: { mode: "auto", target: 30, shotLen: 2.5, cutSpeed: 3, punch: false, ramp: false, fastLen: 0.5, hold: 0 },
     title: { enabled: false, text: "", sub: "", duration: 3, y: 0.3 }, // over the opening footage
     clips: [],
     finalArt: null, // { name, img }
@@ -46,7 +46,7 @@ export function defaultProject() {
     },
     style: { text: "sketch", capSize: 0.072, accent: "#d98b4a", bg: "#f4ede1" },
     look: { brightness: 100, contrast: 100, saturation: 100, warmth: 0 },
-    music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5 },
+    music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5, snap: true, onsets: [], drop: null },
   };
 }
 
@@ -74,12 +74,11 @@ export function buildTimeline(p) {
   const procStart = t;
   if (p.fit.mode === "cuts" && srcTotal > 0) {
     const budget = Math.max(1, p.fit.target - t - (revealOn ? p.reveal.duration : 0));
-    for (const s of planCuts(clips, srcTotal, budget, p.fit)) {
+    for (const s of planCuts(clips, budget, p, t)) {
       segs.push({ type: "clip", start: t, ...s });
       t += s.dur;
     }
-  } else
-  for (const c of clips) {
+  } else for (const c of clips) {
     const speed = autoSpeed ?? c.speed;
     const dur = clipSrcLen(c) / speed;
     segs.push({ type: "clip", clip: c, start: t, dur, speed });
@@ -93,25 +92,79 @@ export function buildTimeline(p) {
   return { segs, total: t, procStart, procEnd, srcTotal, autoSpeed, lastClip: clips[clips.length - 1] || null };
 }
 
+/** Cut times for jump-cut mode, relative to the start of the process, ending at `main`. */
+function cutTimes(main, minShots, fit, marks, drop) {
+  const cuts = [0];
+  // optional quick start: a run of very short shots, then room to breathe
+  for (let x = 0; ; ) {
+    x += fit.ramp && x < main * 0.35 ? fit.fastLen : fit.shotLen;
+    if (x > main - 0.4 * fit.shotLen) break;
+    cuts.push(x);
+  }
+  cuts.push(main);
+  if (cuts.length - 1 < minShots) return Array.from({ length: minShots + 1 }, (_, i) => (main * i) / minShots);
+
+  const last = cuts.length - 1, gap = 0.2;
+  const snapped = [0];
+  for (let i = 1; i <= last; i++) {
+    const reach = Math.min(0.5, 0.45 * Math.min(cuts[i] - cuts[i - 1], (cuts[i + 1] ?? Infinity) - cuts[i]));
+    let best = cuts[i], d = reach;
+    for (const m of marks) if (Math.abs(m - cuts[i]) < d) { d = Math.abs(m - cuts[i]); best = m; }
+    if (best - snapped[snapped.length - 1] >= gap) snapped.push(best);
+  }
+  // the drop always gets a cut: move the closest one onto it
+  if (drop != null && drop > gap && drop < main - gap && snapped.length > 2) {
+    let k = 1;
+    for (let i = 1; i < snapped.length - 1; i++) if (Math.abs(snapped[i] - drop) < Math.abs(snapped[k] - drop)) k = i;
+    snapped[k] = drop;
+    snapped.sort((a, b) => a - b);
+  }
+  const out = snapped.filter((x, i) => i === 0 || i === snapped.length - 1 || x === drop || (x - snapped[i - 1] >= gap && snapped[snapped.length - 1] - x >= gap));
+  return out.length - 1 >= minShots ? out : cuts;
+}
+
 /**
  * Jump-cut plan: spread short shots across the footage in order, so the
  * drawing still progresses but each shot plays at a watchable speed.
+ * With `fit.hold`, the end of the footage plays last as one long shot.
  */
-function planCuts(clips, srcTotal, budget, fit) {
-  const n = Math.max(clips.length, Math.round(budget / fit.shotLen));
-  const counts = clips.map((c) => Math.max(1, Math.round((n * clipSrcLen(c)) / srcTotal)));
-  const each = budget / counts.reduce((a, b) => a + b, 0);
+function planCuts(clips, budget, p, t0) {
+  const { fit, music } = p;
+  const lastClip = clips[clips.length - 1];
+  const hold = Math.min(fit.hold, clipSrcLen(lastClip) * 0.5, budget * 0.4);
+  const on = music.url && music.snap;
+  const rel = (x) => x - music.offset - t0;
+  const marks = on ? music.onsets.map(rel).filter((x) => x > 0 && x < budget) : [];
+  const cuts = cutTimes(budget - hold, clips.length, fit, marks, on && music.drop != null ? rel(music.drop) : null);
+  const n = cuts.length - 1;
+
+  // share the shots out between clips by length, at least one each
+  const lens = clips.map((c) => clipSrcLen(c) - (c === lastClip ? hold : 0));
+  const sum = lens.reduce((a, b) => a + b, 0);
+  const counts = clips.map(() => 1);
+  for (let left = n - clips.length; left > 0; left--) {
+    let k = 0, need = -Infinity;
+    lens.forEach((l, i) => { const d = (n * l) / sum - counts[i]; if (d > need) { need = d; k = i; } });
+    counts[k]++;
+  }
+
   const out = [];
   clips.forEach((clip, i) => {
-    const k = counts[i], slot = clipSrcLen(clip) / k;
-    const speed = Math.max(0.5, Math.min(fit.cutSpeed, slot / each));
-    const src = Math.min(slot, each * speed);
+    const k = counts[i], slot = lens[i] / k, end = clip.in + lens[i];
     for (let j = 0; j < k; j++) {
+      const dur = cuts[out.length + 1] - cuts[out.length];
+      const speed = Math.max(0.25, Math.min(fit.cutSpeed, slot / dur));
+      const src = Math.min(lens[i], dur * speed);
       // first shot starts at the clip's start, last one finishes at its end
-      const from = clip.in + j * slot + (slot - src) * (k > 1 ? j / (k - 1) : 1);
-      out.push({ clip, from, to: from + src, dur: src / speed, speed, zoom: fit.punch && out.length % 2 ? 1.3 : 1 });
+      const from = Math.min(end - src, clip.in + j * slot + Math.max(0, slot - src) * (k > 1 ? j / (k - 1) : 1));
+      out.push({ clip, from, to: from + src, dur, speed, zoom: fit.punch && out.length % 2 ? 1.3 : 1 });
     }
   });
+  const rest = budget - cuts[n];
+  if (rest > 0.05) {
+    const src = Math.min(rest, clipSrcLen(lastClip));
+    out.push({ clip: lastClip, from: lastClip.out - src, to: lastClip.out, dur: rest, speed: src / rest, zoom: 1, hold: true });
+  }
   return out;
 }
 

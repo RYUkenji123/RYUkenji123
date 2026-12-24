@@ -25,7 +25,7 @@ export function seekVideo(v, time) {
 }
 
 const musicCache = new Map();
-async function decodeMusic(url) {
+export async function decodeMusic(url) {
   if (!musicCache.has(url)) {
     musicCache.set(url, (async () => {
       const buf = await (await fetch(url)).arrayBuffer();

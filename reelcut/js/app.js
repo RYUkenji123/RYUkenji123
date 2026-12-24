@@ -2,7 +2,8 @@ import {
   FORMATS, TEXT_STYLES, RECIPES, defaultProject, buildTimeline, segAt, srcTimeFor,
   wantedTimes, renderFrame, fmtDur, clipSrcLen,
 } from "./engine.js";
-import { exportVideo, canFastExport } from "./exporter.js";
+import { exportVideo, canFastExport, decodeMusic } from "./exporter.js";
+import { findBeats } from "./beats.js";
 
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = "reelcut.settings.v1";
@@ -58,7 +59,7 @@ const selClip = () => p.clips.find((c) => c.id === selId) || null;
 
 function saveSettings() {
   const { clips, finalArt, reference, ...rest } = p;
-  const music = { ...p.music, url: "", name: "" };
+  const music = { ...p.music, url: "", name: "", onsets: [], drop: null };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...rest, music }));
   } catch {}
@@ -192,9 +193,24 @@ function renderMedia() {
     h("div", { style: "font-size:22px;width:48px;text-align:center" }, "♪"),
     h("div", { class: "grow" }, p.music.url ? h("b", { title: p.music.name }, p.music.name) : h("span", { class: "hint" }, "Lo-fi, piano… anything you have rights to use")),
     p.music.url
-      ? h("button", { class: "ghost", onclick: () => { p.music.url = ""; p.music.name = ""; musicEl.removeAttribute("src"); changed({ media: true, inspector: true }); } }, "✕")
-      : h("button", { onclick: () => pickFile("audio/*", (f) => { p.music.url = URL.createObjectURL(f); p.music.name = f.name; musicEl.src = p.music.url; changed({ media: true, inspector: true }); }) }, "Add")
+      ? h("button", { class: "ghost", onclick: () => { p.music.url = ""; p.music.name = ""; p.music.onsets = []; p.music.drop = null; musicEl.removeAttribute("src"); changed({ media: true, inspector: true }); } }, "✕")
+      : h("button", { onclick: () => pickFile("audio/*", (f) => { p.music.url = URL.createObjectURL(f); p.music.name = f.name; musicEl.src = p.music.url; changed({ media: true, inspector: true }); analyseMusic(); }) }, "Add")
   );
+}
+
+async function analyseMusic() {
+  const m = p.music, url = m.url;
+  m.onsets = [];
+  m.drop = null;
+  m.offset = 0; // a new song starts from its beginning
+  try {
+    const buf = await decodeMusic(url);
+    if (m.url !== url) return; // replaced while decoding
+    Object.assign(m, findBeats(buf.getChannelData(0), buf.sampleRate));
+  } catch {
+    toast("Couldn't analyse this song, so cuts won't follow the beat.");
+  }
+  changed({ inspector: true });
 }
 
 function imageSlot(el, val, label, set) {
@@ -490,9 +506,16 @@ function paceView() {
     auto && field("Target length",
       choice({ 15: "15s", 30: "30s", 45: "45s", 60: "60s" }, String(p.fit.target), (v) => { p.fit.target = +v; changed({ inspector: true }); })),
     auto && slider({ label: "Fine-tune", min: 6, max: 180, step: 1, value: p.fit.target, fmt: (v) => `${v}s`, oninput: (v) => { p.fit.target = v; changed(); } }),
+    cuts && tl.srcTotal > 0 && tl.srcTotal < tl.procEnd - tl.procStart && h("div", { class: "note warn" }, `You have ${fmtDur(tl.srcTotal)} of footage for a ${tl.total.toFixed(0)}s video, so shots will play in slow motion. Add more footage or pick a shorter length.`),
     cuts && h("p", { class: "hint" }, `${shots} short shots picked evenly through your footage, in order, so people can actually see your hand working.`),
-    cuts && slider({ label: "Shot length", min: 0.8, max: 6, step: 0.1, value: p.fit.shotLen, fmt: (v) => `${v.toFixed(1)}s`, oninput: (v) => { p.fit.shotLen = v; changed(); }, onchange: () => renderInspector() }),
+    cuts && slider({ label: "Shot length", min: 0.4, max: 6, step: 0.1, value: p.fit.shotLen, fmt: (v) => `${v.toFixed(1)}s`, oninput: (v) => { p.fit.shotLen = v; changed(); }, onchange: () => renderInspector() }),
     cuts && slider({ label: "Shot speed (at most)", min: 1, max: 16, step: 0.5, value: p.fit.cutSpeed, fmt: (v) => `${v}×`, oninput: (v) => { p.fit.cutSpeed = v; changed(); } }),
+    cuts && toggle("Quick start (rapid shots, then slow down)", p.fit.ramp, (v) => { p.fit.ramp = v; changed({ inspector: true }); }),
+    cuts && p.fit.ramp && slider({ label: "Rapid shot length", min: 0.25, max: 1.5, step: 0.05, value: p.fit.fastLen, fmt: (v) => `${v.toFixed(2)}s`, oninput: (v) => { p.fit.fastLen = v; changed(); } }),
+    cuts && slider({ label: "Hold on the end of your footage", min: 0, max: 10, step: 0.5, value: p.fit.hold, fmt: (v) => (v ? `${v}s` : "off"), oninput: (v) => { p.fit.hold = v; changed(); } }),
+    cuts && (p.music.url
+      ? toggle("Cut on the music", p.music.snap, (v) => { p.music.snap = v; changed({ inspector: true }); })
+      : h("div", { class: "note" }, "Add a song (left panel) and the cuts will land on its notes and its drop.")),
     cuts && toggle("Alternate wide shots and close-ups", p.fit.punch, (v) => { p.fit.punch = v; changed(); }),
     h("h3", { style: "margin:16px 0 8px" }, "Hook (first seconds)"),
     !hasArt && h("div", { class: "note" }, "Add the finished artwork (left panel) to open with it. Showing the result first, then how you got there, is the classic hook."),
@@ -594,7 +617,13 @@ function musicView() {
   return [
     h("div", { class: "card" }, h("b", {}, m.name)),
     slider({ label: "Volume", min: 0, max: 1, step: 0.01, value: m.volume, fmt: (v) => `${Math.round(v * 100)}%`, oninput: (v) => { m.volume = v; changed(); } }),
-    slider({ label: "Start the song at", min: 0, max: Math.max(1, musicEl.duration || 300), step: 0.5, value: m.offset, fmt: fmtClock, oninput: (v) => { m.offset = v; changed(); syncMusic(true); } }),
+    slider({ label: "Start the song at", min: 0, max: Math.max(1, musicEl.duration || 300), step: 0.05, value: m.offset, fmt: fmtClock, oninput: (v) => { m.offset = v; changed(); syncMusic(true); } }),
+    m.drop != null && h("div", { class: "note" }, `This song drops at ${fmtClock(m.drop)}.`),
+    m.drop != null && h("button", { style: "width:100%;margin-bottom:12px", onclick: () => {
+      m.offset = Math.max(0, +(m.drop - tl.total * 0.47).toFixed(2)); // just before halfway
+      changed({ inspector: true });
+      seek(Math.max(0, m.drop - m.offset - 2));
+    } }, "Put the drop mid-video"),
     slider({ label: "Fade in", min: 0, max: 4, step: 0.1, value: m.fadeIn, fmt: (v) => `${v.toFixed(1)}s`, oninput: (v) => { m.fadeIn = v; changed(); } }),
     slider({ label: "Fade out", min: 0, max: 6, step: 0.1, value: m.fadeOut, fmt: (v) => `${v.toFixed(1)}s`, oninput: (v) => { m.fadeOut = v; changed(); } }),
     h("p", { class: "hint" }, "Tip: skip the song's intro so the beat is already going when the hook ends."),
@@ -602,8 +631,18 @@ function musicView() {
 }
 
 // ---------- recipes ----------
+// Quiet process video: no text, rapid shots easing into slow ones, then a long look at the page.
+function paintWithMe() {
+  Object.assign(p.fit, { mode: "cuts", target: 24, shotLen: 1.4, cutSpeed: 1.5, punch: false, ramp: true, fastLen: 0.5, hold: 6 });
+  Object.assign(p.overlays, { progress: false, timeBadge: false, refPip: false });
+  p.title.enabled = p.hook.enabled = p.reveal.enabled = false;
+  Object.assign(p.music, { snap: true, fadeIn: 0, fadeOut: 0.5 });
+  for (const c of p.clips) c.framing.mode = "fill";
+  tab = "pace";
+  changed({ inspector: true });
+}
 function diaryStyle() {
-  Object.assign(p.fit, { mode: "cuts", target: 30, shotLen: 2.5, cutSpeed: 3, punch: true });
+  Object.assign(p.fit, { mode: "cuts", target: 30, shotLen: 2.5, cutSpeed: 3, punch: false, ramp: false, hold: 0 });
   Object.assign(p.style, { text: "diary", capSize: 0.048 });
   Object.assign(p.title, { enabled: true, text: p.title.text || "learning to draw faces", sub: p.title.sub || "part 1", duration: 3, y: 0.3 });
   Object.assign(p.overlays, { progress: false, timeBadge: false, refPip: true, refSeconds: 4, refLabel: "reference" });
@@ -614,6 +653,7 @@ function diaryStyle() {
   changed({ inspector: true });
 }
 $("recipes").replaceChildren(
+  h("button", { class: "on", onclick: paintWithMe }, "Paint with me"),
   h("button", { class: "on", onclick: diaryStyle }, "Art diary"),
   ...Object.entries(RECIPES).map(([k, r]) => h("button", { onclick: () => {
     Object.assign(p.fit, { mode: "auto", target: r.target });

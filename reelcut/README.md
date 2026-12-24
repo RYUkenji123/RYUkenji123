@@ -10,9 +10,13 @@ Everything runs in the browser. Nothing is uploaded; there's no server and no ac
 2. **Process**: your recordings as a timelapse, sped up automatically so the whole video lands on your target length. A time badge ("6 hrs → 25 sec"), a progress bar and your reference in the corner keep it watchable.
 3. **Reveal**: end on the finished piece with a swipe, fade, flash or reference-vs-mine split.
 
+## Paint with me style
+
+No text at all: a run of half-second shots, easing into longer ones, then about six seconds on the finished page (film that last). Add a song and the cuts land on its notes, with one exactly on the drop. The rhythm is adjustable under Pacing.
+
 ## Art diary style
 
-A quieter alternative, one tap in the top bar: full-frame footage in short jump cuts (alternating wide and close), a large serif series title over the opening shot, the reference shown for a few seconds after the title, and small captions with your thoughts. Type the thoughts one per line and they are spaced through the video. No badges or progress bar.
+A quieter alternative, one tap in the top bar: full-frame footage in short jump cuts, a large serif series title over the opening shot, the reference shown for a few seconds after the title, and small captions with your thoughts. Type the thoughts one per line and they are spaced through the video. No badges or progress bar.
 
 ## Features
 
@@ -45,6 +49,7 @@ Then open http://localhost:8080. Any static host (GitHub Pages, Netlify, Render 
 index.html, style.css
 js/engine.js     timeline model and frame renderer (shared by preview and export)
 js/exporter.js   WebCodecs + MP4 export, MediaRecorder fallback, music mixdown
+js/beats.js      note and drop detection for cutting on the music
 js/app.js        editor UI
 vendor/          mp4-muxer 5.2.2 (MIT)
 ```
