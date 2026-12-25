@@ -20,6 +20,8 @@ The first screen: drop in a drawing video and it edits itself. It samples about 
 - **the ending**, from the last stretch with nothing moving
 - **the colour**, from how bright the paper is and how faint the lines are
 
+Add a title and paste a script: it is split into short captions, timed to reading speed, and the video gets longer (up to 60s) if the script needs it.
+
 The result uses the Paint with me rhythm below. *Turn it*, *New cut* and *Original colour* fix a wrong guess; *Edit by hand* opens the full editor with the same project.
 
 ## Paint with me style

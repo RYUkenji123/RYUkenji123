@@ -141,7 +141,7 @@ export function turnBox(b, rot) {
 }
 
 /** Zoom and pan that put the drawing nicely in an output frame of shape W×H. */
-export function frameDrawing(box, rot, vw, vh, W, H) {
+export function frameDrawing(box, rot, vw, vh, W, H, roomForText = false) {
   const b = turnBox(box, rot), side = rot % 180 !== 0;
   const sw = side ? vh : vw, sh = side ? vw : vh;
   const cover = Math.max(W / sw, H / sh);
@@ -150,7 +150,7 @@ export function frameDrawing(box, rot, vw, vh, W, H) {
   const zoom = clamp(Math.min((0.9 * fw) / (b.x1 - b.x0), (0.72 * fh) / (b.y1 - b.y0)), 1, maxZoom);
   const dw = sw * cover * zoom, dh = sh * cover * zoom;
   const pan = (c, d, D, at) => (d - D > 1 ? clamp(((at - 0.5) * D - (c - 0.5) * d) / ((d - D) / 2), -1, 1) : 0);
-  return { mode: "fill", rotate: rot, zoom: +zoom.toFixed(3), x: pan((b.x0 + b.x1) / 2, dw, W, 0.5), y: pan((b.y0 + b.y1) / 2, dh, H, 0.45) };
+  return { mode: "fill", rotate: rot, zoom: +zoom.toFixed(3), x: pan((b.x0 + b.x1) / 2, dw, W, 0.5), y: pan((b.y0 + b.y1) / 2, dh, H, roomForText ? 0.37 : 0.45) };
 }
 
 /** @returns plan for one loaded <video>; see the return statement. */

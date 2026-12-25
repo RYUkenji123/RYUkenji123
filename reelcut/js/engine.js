@@ -30,6 +30,7 @@ export function defaultProject() {
     fit: { mode: "auto", target: 30, shotLen: 2.5, cutSpeed: 3, punch: false, ramp: false, fastLen: 0.5, hold: 0 },
     title: { enabled: false, text: "", sub: "", duration: 3, y: 0.3 }, // over the opening footage
     clips: [],
+    script: "", // auto mode: laid out into captions
     finalArt: null, // { name, img }
     reference: null, // { name, img }
     hook: { enabled: true, duration: 1.5, text: "wait for it…" },
@@ -48,6 +49,45 @@ export function defaultProject() {
     look: { brightness: 100, contrast: 100, saturation: 100, warmth: 0 },
     music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5, snap: true, onsets: [], drop: null },
   };
+}
+
+/** Break a script into caption-sized pieces: by line, then sentence, then clause, 8 words at most. */
+export function splitScript(text) {
+  const out = [];
+  for (const line of text.split(/\n+/)) {
+    for (const part of line.trim().split(/(?<=[.!?…।])\s+/)) {
+      // keep clauses whole where they fit, joining short ones
+      const clauses = [];
+      for (const c of part.split(/(?<=[,;:])\s+/)) {
+        const words = c.split(/\s+/).filter(Boolean), prev = clauses[clauses.length - 1];
+        if (prev && prev.length + words.length <= 8) prev.push(...words);
+        else if (words.length) clauses.push(words);
+      }
+      for (const words of clauses) {
+        const n = Math.ceil(words.length / 8);
+        for (let i = 0; i < n; i++) out.push(words.slice(Math.round((i * words.length) / n), Math.round(((i + 1) * words.length) / n)).join(" "));
+      }
+    }
+  }
+  return out;
+}
+
+const readTime = (s) => Math.max(1.1, s.split(" ").length / 2.7 + 0.3);
+
+/** Seconds of video a script needs to be read comfortably. */
+export function scriptTime(text) {
+  return splitScript(text).reduce((n, s) => n + readTime(s), 0);
+}
+
+/** Captions for a script, spread between two times in proportion to their length. */
+export function layScript(text, from, to) {
+  const parts = splitScript(text), scale = Math.max(0.1, to - from) / Math.max(0.1, scriptTime(text));
+  let t = from;
+  return parts.map((s, i) => {
+    const slot = readTime(s) * scale, c = { id: `s${i}`, text: s, y: 0.76, start: t, end: t + Math.min(slot, readTime(s) * 1.7) };
+    t += slot;
+    return c;
+  });
 }
 
 export function clipSrcLen(c) {

@@ -1,6 +1,6 @@
 import {
   FORMATS, TEXT_STYLES, RECIPES, defaultProject, buildTimeline, segAt, srcTimeFor,
-  wantedTimes, renderFrame, fmtDur, clipSrcLen,
+  wantedTimes, renderFrame, fmtDur, clipSrcLen, layScript, scriptTime,
 } from "./engine.js";
 import { exportVideo, canFastExport, decodeMusic } from "./exporter.js";
 import { findBeats } from "./beats.js";
@@ -69,7 +69,7 @@ function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
     if (!s) return;
-    for (const k of ["format", "fps", "fit", "title", "hook", "reveal", "overlays", "style", "look", "music"]) {
+    for (const k of ["script", "format", "fps", "fit", "title", "hook", "reveal", "overlays", "style", "look", "music"]) {
       if (s[k] != null) p[k] = typeof s[k] === "object" ? { ...p[k], ...s[k] } : s[k];
     }
   } catch {}
@@ -777,7 +777,7 @@ async function autoEdit(files) {
     exporting = false;
   }
   paintWithMe();
-  p.overlays.captions = [];
+  Object.assign(p.style, { text: autoText, capSize: 0.056 });
   p.fit.hold = 5;
   p.fit.seed = 0;
   for (const c of clips) {
@@ -788,26 +788,69 @@ async function autoEdit(files) {
   Object.assign(p.look, clips[clips.length - 1].auto.look);
   // don't stretch a short recording into slow motion
   const footage = clips.reduce((n, c) => n + clipSrcLen(c), 0);
-  p.fit.target = footage < 36 ? Math.max(6, Math.round(footage / 1.5)) : 24;
+  autoLength = footage < 36 ? Math.max(6, Math.round(footage / 1.5)) : 24;
+  pickedLength = false;
+  layText();
   changed({ media: true, inspector: true });
   setStep("done");
   replay();
 }
 function reframe(c) {
   const { w, h } = FORMATS[p.format];
-  c.framing = frameDrawing(c.auto.box, c.auto.rotate, c.el.videoWidth, c.el.videoHeight, w, h);
+  c.framing = frameDrawing(c.auto.box, c.auto.rotate, c.el.videoWidth, c.el.videoHeight, w, h, !!p.script.trim());
+}
+
+// Words on the video. The title and script survive a change of video.
+let autoText = "label", autoLength = 24, pickedLength = false, textRoom = false;
+function layText() {
+  p.title.enabled = !!p.title.text.trim();
+  Object.assign(p.title, { sub: "", duration: 2.5, y: 0.24 });
+  const from = p.title.enabled ? p.title.duration + 0.1 : 0.4;
+  // give the script time to be read, unless the length was chosen by hand
+  if (!pickedLength) p.fit.target = clamp(Math.ceil(from + scriptTime(p.script) + 0.4), autoLength, 60);
+  // captions go under the drawing, so make room when a script appears or goes
+  const room = !!p.script.trim();
+  if (room !== textRoom) {
+    textRoom = room;
+    for (const c of p.clips) if (c.auto) reframe(c);
+  }
+  p.overlays.captions = layScript(p.script, from, p.fit.target - 0.3);
+}
+function lengthPicker() {
+  const footage = p.clips.reduce((n, c) => n + (c.ready ? clipSrcLen(c) : 0), 0);
+  const need = Math.ceil(scriptTime(p.script) + (p.title.enabled ? 3 : 0.8));
+  const sizes = [15, 24, 30, 45, 60];
+  if (!sizes.includes(p.fit.target)) sizes.push(p.fit.target);
+  $("autoLen").replaceChildren(...[
+    choice(Object.fromEntries(sizes.sort((a, b) => a - b).map((s) => [s, `${s}s`])), String(p.fit.target), (v) => { pickedLength = true; p.fit.target = +v; layText(); changed(); lengthPicker(); replay(); }),
+    need > p.fit.target && h("p", { class: "hint" }, `Your script takes about ${need}s to read, so the captions will go by fast. Shorten it or pick a longer video.`),
+    footage < p.fit.target && h("p", { class: "hint" }, `You only filmed ${fmtDur(footage)}, so this length plays in slow motion.`),
+  ].filter(Boolean));
 }
 
 function renderAuto() {
-  const footage = p.clips.reduce((n, c) => n + (c.ready ? clipSrcLen(c) : 0), 0);
   const redo = (fn) => () => { fn(); changed({ inspector: true, media: true }); renderAuto(); replay(); };
+  // typing pauses the preview on the words being typed
+  const showWords = () => {
+    setPlaying(false);
+    const c = p.overlays.captions[p.overlays.captions.length - 1];
+    seek(document.activeElement === scriptBox && c ? (c.start + c.end) / 2 : p.title.enabled || !c ? 1 : p.overlays.captions[0].start + 0.4);
+  };
+  const typed = () => { layText(); changed(); lengthPicker(); showWords(); };
+  const titleBox = h("input", { type: "text", id: "autoTitle", value: p.title.text, placeholder: "e.g. drawing a skull, day 1", oninput: () => { p.title.text = titleBox.value; typed(); } });
+  const scriptBox = h("textarea", { id: "autoScript", rows: 5, value: p.script, placeholder: "Paste or type what you want to say. It's split into captions and timed for you.", oninput: () => { p.script = scriptBox.value; typed(); } });
   $("autoDone").replaceChildren(...[
     h("button", { class: "primary big", onclick: () => $("exportBtn").click() }, "Save video"),
     h("button", { onclick: pickMusic }, p.music.url ? "Change song" : "Add a song"),
     p.music.url ? h("p", { class: "hint" }, `Cut to ${p.music.name}`) : h("p", { class: "hint" }, "The cuts will land on the beat."),
+    h("label", { class: "lbl", for: "autoTitle" }, "Title at the start"),
+    titleBox,
+    h("label", { class: "lbl", for: "autoScript" }, "Your script"),
+    scriptBox,
+    h("div", { class: "lbl" }, "Text style"),
+    choice({ label: "Black box", diary: "White", sketch: "Handwritten" }, p.style.text, (v) => { autoText = p.style.text = v; changed(); renderAuto(); showWords(); }),
     h("div", { class: "lbl" }, "Length"),
-    choice({ 15: "15s", 24: "24s", 30: "30s", 45: "45s" }, String(p.fit.target), (v) => redo(() => (p.fit.target = +v))()),
-    footage < p.fit.target && h("p", { class: "hint" }, `You only filmed ${fmtDur(footage)}, so this length plays in slow motion.`),
+    h("div", { id: "autoLen" }),
     h("div", { class: "lbl" }, "Not quite right?"),
     h("div", { class: "seg-btns" },
       h("button", { onclick: redo(() => { for (const c of p.clips) if (c.auto) { c.auto.rotate = (c.auto.rotate + 90) % 360; reframe(c); } }) }, "Turn it"),
@@ -820,6 +863,7 @@ function renderAuto() {
     ),
     h("button", { class: "ghost", onclick: () => { setPlaying(false); setStep("start"); } }, "Start with another video"),
   ].filter(Boolean));
+  lengthPicker();
 }
 $("autoInput").onchange = (e) => { autoEdit([...e.target.files]); e.target.value = ""; };
 $("autoCancel").onclick = () => { if (autoSignal) autoSignal.cancelled = true; };

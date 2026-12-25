@@ -170,3 +170,8 @@ dialog video { width: 100%; max-height: 50vh; border-radius: 10px; background: #
   .simple[data-step="done"] .auto { flex: none; }
   .autoDrop strong { font-size: 26px; }
 }
+.autoDone input[type="text"], .autoDone textarea { font-size: 16px; padding: 10px 12px; }
+.autoDone textarea { min-height: 120px; }
+.autoDone { padding-block: 8px; }
+.simple[data-step="done"] .auto { overflow-y: auto; align-items: flex-start; }
+#autoLen { display: grid; gap: 8px; }
