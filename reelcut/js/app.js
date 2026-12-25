@@ -366,8 +366,10 @@ function syncVideos() {
   }
 }
 
+let exporting = false; // the exporter seeks the same video elements, so the preview must leave them alone
 let last = performance.now();
 function frame(now) {
+  if (exporting) { last = now; return requestAnimationFrame(frame); }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (playing) {
@@ -601,11 +603,12 @@ function lookView() {
     h("h3", { style: "margin:16px 0 8px" }, "Colour"),
     h("p", { class: "hint" }, "Screen recordings and phone footage of paper often come out flat or blue. A little contrast and warmth helps."),
     slider({ label: "Brightness", min: 60, max: 150, value: p.look.brightness, fmt: (v) => `${v}%`, oninput: (v) => { p.look.brightness = v; changed(); } }),
-    slider({ label: "Contrast", min: 60, max: 160, value: p.look.contrast, fmt: (v) => `${v}%`, oninput: (v) => { p.look.contrast = v; changed(); } }),
+    slider({ label: "Contrast", min: 60, max: 200, value: p.look.contrast, fmt: (v) => `${v}%`, oninput: (v) => { p.look.contrast = v; changed(); } }),
     slider({ label: "Saturation", min: 0, max: 200, value: p.look.saturation, fmt: (v) => `${v}%`, oninput: (v) => { p.look.saturation = v; changed(); } }),
     slider({ label: "Warmth", min: -100, max: 100, value: p.look.warmth, fmt: (v) => (v > 0 ? `+${v}` : v), oninput: (v) => { p.look.warmth = v; changed(); } }),
     h("div", { class: "row" },
       h("button", { onclick: () => { Object.assign(p.look, { brightness: 104, contrast: 112, saturation: 108, warmth: 18 }); changed({ inspector: true }); } }, "Paper fix"),
+      h("button", { title: "Darkens faint pencil without blowing out the page", onclick: () => { Object.assign(p.look, { brightness: 78, contrast: 165, saturation: 90, warmth: 0 }); changed({ inspector: true }); } }, "Pencil lines"),
       h("button", { onclick: () => { Object.assign(p.look, { brightness: 100, contrast: 100, saturation: 100, warmth: 0 }); changed({ inspector: true }); } }, "Reset")
     ),
   ];
@@ -682,7 +685,9 @@ $("exportBtn").onclick = async () => {
     label,
     h("div", { class: "dlg-actions" }, h("button", { onclick: () => { signal.cancelled = true; dlg.close(); } }, "Cancel"))
   );
+  dlg.oncancel = () => (signal.cancelled = true); // Esc
   dlg.showModal();
+  exporting = true;
   try {
     const res = await exportVideo(p, (k, msg) => { bar.style.width = `${Math.round(k * 100)}%`; label.textContent = msg; }, signal);
     const url = URL.createObjectURL(res.blob);
@@ -707,6 +712,7 @@ $("exportBtn").onclick = async () => {
     console.error(e);
     body.replaceChildren(h("div", { class: "note warn" }, `Export failed: ${e.message}`), h("div", { class: "dlg-actions" }, h("button", { onclick: () => dlg.close() }, "Close")));
   } finally {
+    exporting = false;
     // videos were seeked by the exporter; let the preview resync
     syncVideos();
   }

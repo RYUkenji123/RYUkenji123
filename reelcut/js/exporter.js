@@ -11,14 +11,16 @@ export function seekVideo(v, time) {
   return new Promise((resolve) => {
     if (Math.abs(v.currentTime - time) < 0.0005 && v.readyState >= 2) return resolve();
     let done = false;
-    const finish = () => {
+    const finish = (e) => {
       if (done) return;
+      // a "seeked" left over from an earlier seek isn't ours
+      if (e?.type === "seeked" && (v.seeking || Math.abs(v.currentTime - time) > 0.25)) return;
       done = true;
       v.removeEventListener("seeked", finish);
       clearTimeout(timer);
       resolve();
     };
-    const timer = setTimeout(finish, 4000);
+    const timer = setTimeout(() => finish(), 4000);
     v.addEventListener("seeked", finish);
     v.currentTime = time;
   });
