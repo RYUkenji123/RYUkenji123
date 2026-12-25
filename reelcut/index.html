@@ -4,21 +4,38 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Reelcut · drawing video editor</title>
-  <meta name="claude:search" content="A browser video editor for turning long drawing and painting recordings into 15–60 second vertical timelapse videos for YouTube Shorts, Instagram Reels and TikTok. Add clips, trim and frame them, and it speeds them up to fit, opening on the finished artwork and ending with a swipe reveal. An Art diary style makes quiet jump-cut videos with a big serif title and small thought captions. Includes text styles, captions, colour fixes, music and MP4 export. Like a speedpaint editor or CapCut for artists." />
+  <meta name="claude:search" content="An automatic browser video editor: drop in a drawing video and it rotates, crops, cuts and colours it by itself. For turning long drawing and painting recordings into 15–60 second vertical timelapse videos for YouTube Shorts, Instagram Reels and TikTok. Add clips, trim and frame them, and it speeds them up to fit, opening on the finished artwork and ending with a swipe reveal. An Art diary style makes quiet jump-cut videos with a big serif title and small thought captions. Includes text styles, captions, colour fixes, music and MP4 export. Like a speedpaint editor or CapCut for artists." />
   <meta name="theme-color" content="#161614" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Instrument+Serif&family=Inter:wght@400;600;700;800&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="simple" data-step="start">
   <header class="top">
     <div class="brand"><span class="logo">✎</span> Reelcut <small>drawing videos → Shorts &amp; Reels</small></div>
     <div class="recipes" id="recipes"></div>
+    <button id="modeBtn">Edit by hand</button>
     <button class="primary" id="exportBtn">Export video</button>
   </header>
 
   <main class="layout">
+    <!-- AUTO: drop a video, get an edit -->
+    <section class="auto" id="auto">
+      <label class="autoDrop">
+        <input type="file" id="autoInput" accept="video/*" multiple />
+        <strong>Drop your drawing video here</strong>
+        <span>or click to choose it. Several clips are fine too.</span>
+        <small>It turns the video upright, crops to your drawing, picks the moments where you're drawing and ends on the finished piece. Your video stays on this device.</small>
+      </label>
+      <div class="autoWork">
+        <strong id="autoMsg" role="status">Opening your video…</strong>
+        <div class="bar"><div id="autoBar"></div></div>
+        <button id="autoCancel">Cancel</button>
+      </div>
+      <div class="autoDone" id="autoDone"></div>
+    </section>
+
     <!-- LEFT: media -->
     <aside class="panel left">
       <section>

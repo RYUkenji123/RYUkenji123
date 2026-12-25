@@ -10,6 +10,18 @@ Everything runs in the browser. Nothing is uploaded; there's no server and no ac
 2. **Process**: your recordings as a timelapse, sped up automatically so the whole video lands on your target length. A time badge ("6 hrs → 25 sec"), a progress bar and your reference in the corner keep it watchable.
 3. **Reveal**: end on the finished piece with a swipe, fade, flash or reference-vs-mine split.
 
+## Auto edit
+
+The first screen: drop in a drawing video and it edits itself. It samples about 60 small frames and works out
+
+- **which way is up**, from the side the arm comes in on
+- **the crop**, from where new lines appear on the paper
+- **the shots**, from when the hand is drawing
+- **the ending**, from the last stretch with nothing moving
+- **the colour**, from how bright the paper is and how faint the lines are
+
+The result uses the Paint with me rhythm below. *Turn it*, *New cut* and *Original colour* fix a wrong guess; *Edit by hand* opens the full editor with the same project.
+
 ## Paint with me style
 
 No text at all: a run of half-second shots, easing into longer ones, then about six seconds on the finished page (film that last). Add a song and the cuts land on its notes, with one exactly on the drop. The rhythm is adjustable under Pacing.
@@ -50,6 +62,7 @@ index.html, style.css
 js/engine.js     timeline model and frame renderer (shared by preview and export)
 js/exporter.js   WebCodecs + MP4 export, MediaRecorder fallback, music mixdown
 js/beats.js      note and drop detection for cutting on the music
+js/auto.js       works out the edit by watching the footage
 js/app.js        editor UI
 vendor/          mp4-muxer 5.2.2 (MIT)
 ```

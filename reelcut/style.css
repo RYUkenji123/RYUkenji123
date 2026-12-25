@@ -139,3 +139,34 @@ dialog video { width: 100%; max-height: 50vh; border-radius: 10px; background: #
   .recipes button { white-space: nowrap; }
 }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 16px; z-index: 50; box-shadow: 0 10px 30px rgba(0,0,0,.5); max-width: 90vw; }
+
+/* auto mode */
+.auto { display: none; }
+.simple .layout { display: flex; justify-content: center; }
+.simple .panel, .simple .recipes, .simple #exportBtn, .simple .timeline, .simple #stageHint, .simple .transport .chk { display: none; }
+.simple .brand { flex: 1; }
+.simple .auto { display: flex; align-items: center; justify-content: center; padding: 20px; }
+.simple:not([data-step="done"]) .stage { display: none; }
+.simple:not([data-step="done"]) .auto { flex: 1; }
+.simple[data-step="done"] .stage { flex: 0 1 560px; }
+.simple[data-step="done"] .auto { order: 2; flex: 0 0 300px; }
+.simple:not([data-step="start"]) .autoDrop, .simple:not([data-step="work"]) .autoWork, .simple:not([data-step="done"]) .autoDone { display: none; }
+.autoDrop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: min(680px, 100%); min-height: min(440px, 60vh); padding: 32px; text-align: center; border: 2px dashed var(--accent); border-radius: 24px; background: var(--accent-soft); cursor: pointer; }
+.autoDrop:hover, .autoDrop:focus-within { background: rgba(217, 139, 74, 0.24); }
+.autoDrop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.autoDrop strong, .autoWork strong { font: 600 32px/1.1 var(--serif); }
+.autoDrop span { font-size: 16px; color: var(--text-2); }
+.autoDrop small { font-size: 13px; color: var(--text-2); max-width: 46ch; margin-top: 12px; }
+.autoWork { width: min(420px, 100%); text-align: center; }
+.autoWork .bar { margin: 20px 0; }
+.autoDone { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px; }
+.autoDone button { min-height: 44px; }
+.autoDone .big { min-height: 56px; font-size: 17px; }
+.autoDone .hint { margin: 0; }
+.autoDone .lbl { color: var(--text-2); font-size: 13px; margin-top: 8px; }
+@media (max-width: 860px) {
+  .simple .layout { flex-direction: column; justify-content: flex-start; }
+  .simple[data-step="done"] .stage { flex: none; order: -1; height: 62vh; }
+  .simple[data-step="done"] .auto { flex: none; }
+  .autoDrop strong { font-size: 26px; }
+}

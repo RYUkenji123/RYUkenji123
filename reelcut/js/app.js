@@ -4,6 +4,7 @@ import {
 } from "./engine.js";
 import { exportVideo, canFastExport, decodeMusic } from "./exporter.js";
 import { findBeats } from "./beats.js";
+import { analyseVideo, frameDrawing } from "./auto.js";
 
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = "reelcut.settings.v1";
@@ -96,6 +97,7 @@ function loadVideo(file) {
     v.src = URL.createObjectURL(file);
     v.onerror = () => reject(new Error(`Can't read ${file.name}`));
     v.onloadedmetadata = async () => {
+      if (!v.videoWidth) return reject(new Error(`This browser can hear ${file.name} but can't show it. It's probably HEVC (H.265)`));
       // Some screen recorders write WebM without a duration; find it by seeking to the end.
       if (!isFinite(v.duration)) {
         await new Promise((r) => {
@@ -194,8 +196,19 @@ function renderMedia() {
     h("div", { class: "grow" }, p.music.url ? h("b", { title: p.music.name }, p.music.name) : h("span", { class: "hint" }, "Lo-fi, piano… anything you have rights to use")),
     p.music.url
       ? h("button", { class: "ghost", onclick: () => { p.music.url = ""; p.music.name = ""; p.music.onsets = []; p.music.drop = null; musicEl.removeAttribute("src"); changed({ media: true, inspector: true }); } }, "✕")
-      : h("button", { onclick: () => pickFile("audio/*", (f) => { p.music.url = URL.createObjectURL(f); p.music.name = f.name; musicEl.src = p.music.url; changed({ media: true, inspector: true }); analyseMusic(); }) }, "Add")
+      : h("button", { onclick: pickMusic }, "Add")
   );
+}
+
+function pickMusic() {
+  pickFile("audio/*", async (f) => {
+    p.music.url = URL.createObjectURL(f);
+    p.music.name = f.name;
+    musicEl.src = p.music.url;
+    changed({ media: true, inspector: true });
+    await analyseMusic();
+    if (simple()) { renderAuto(); replay(); }
+  });
 }
 
 async function analyseMusic() {
@@ -253,12 +266,11 @@ const drop = $("clipDrop");
 $("clipInput").onchange = (e) => { addClips([...e.target.files]); e.target.value = ""; };
 for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
 for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("over"));
-drop.addEventListener("drop", (e) => { e.preventDefault(); addClips([...e.dataTransfer.files]); });
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => {
   e.preventDefault();
   const files = [...(e.dataTransfer?.files || [])];
-  if (files.some((f) => f.type.startsWith("video/"))) addClips(files);
+  if (files.some((f) => f.type.startsWith("video/"))) (simple() ? autoEdit : addClips)(files);
 });
 
 // ---------- timeline ----------
@@ -382,7 +394,7 @@ function frame(now) {
   const cw = Math.round(w * PREVIEW_SCALE), ch = Math.round(H * PREVIEW_SCALE);
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
   ctx.setTransform(PREVIEW_SCALE, 0, 0, PREVIEW_SCALE, 0, 0);
-  renderFrame(ctx, p, tl, t, { guides: showGuides && !playing });
+  renderFrame(ctx, p, tl, t, { guides: showGuides && !playing && !simple() });
   $("timeLabel").textContent = `${fmtClock(t)} / ${fmtClock(tl.total)}`;
   $("playhead").style.left = `${tl.total ? (t / tl.total) * 100 : 0}%`;
   requestAnimationFrame(frame);
@@ -718,8 +730,104 @@ $("exportBtn").onclick = async () => {
   }
 };
 
+// ---------- auto mode: drop a video, get an edit ----------
+const simple = () => document.body.classList.contains("simple");
+function setStep(step) {
+  document.body.dataset.step = step; // start | work | done
+  if (step === "done") renderAuto();
+}
+function setSimple(on) {
+  document.body.classList.toggle("simple", on);
+  $("modeBtn").textContent = on ? "Edit by hand" : "Auto edit";
+  if (on) setStep(p.clips.some((c) => c.auto) ? "done" : "start");
+}
+function replay() {
+  setPlaying(false);
+  t = 0;
+  setPlaying(true);
+}
+
+let autoSignal = null;
+async function autoEdit(files) {
+  files = files.filter((f) => f.type.startsWith("video/")).sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
+  if (!files.length) return toast("That isn't a video file.");
+  if (exporting) return;
+  setPlaying(false);
+  for (const c of [...p.clips]) removeClip(c);
+  const bar = $("autoBar"), msg = $("autoMsg");
+  bar.style.width = "0%";
+  msg.textContent = "Opening your video…";
+  setStep("work");
+  const signal = (autoSignal = { cancelled: false });
+  await addClips(files);
+  const clips = p.clips.filter((c) => c.ready);
+  if (!clips.length || signal.cancelled) return setStep("start");
+  exporting = true;
+  try {
+    for (const [i, c] of clips.entries()) {
+      c.auto = await analyseVideo(c.el, (k) => {
+        bar.style.width = `${Math.round(((i + k) / clips.length) * 100)}%`;
+        msg.textContent = k < 0.8 ? "Watching you draw…" : "Finding the best ending…";
+      }, signal);
+    }
+  } catch (e) {
+    if (e.message !== "cancelled") { console.error(e); toast(`Couldn't edit this one: ${e.message}`); }
+    return setStep("start");
+  } finally {
+    exporting = false;
+  }
+  paintWithMe();
+  p.overlays.captions = [];
+  p.fit.hold = 5;
+  p.fit.seed = 0;
+  for (const c of clips) {
+    c.in = c.auto.in;
+    c.out = c.auto.out;
+    reframe(c);
+  }
+  Object.assign(p.look, clips[clips.length - 1].auto.look);
+  // don't stretch a short recording into slow motion
+  const footage = clips.reduce((n, c) => n + clipSrcLen(c), 0);
+  p.fit.target = footage < 36 ? Math.max(6, Math.round(footage / 1.5)) : 24;
+  changed({ media: true, inspector: true });
+  setStep("done");
+  replay();
+}
+function reframe(c) {
+  const { w, h } = FORMATS[p.format];
+  c.framing = frameDrawing(c.auto.box, c.auto.rotate, c.el.videoWidth, c.el.videoHeight, w, h);
+}
+
+function renderAuto() {
+  const footage = p.clips.reduce((n, c) => n + (c.ready ? clipSrcLen(c) : 0), 0);
+  const redo = (fn) => () => { fn(); changed({ inspector: true, media: true }); renderAuto(); replay(); };
+  $("autoDone").replaceChildren(...[
+    h("button", { class: "primary big", onclick: () => $("exportBtn").click() }, "Save video"),
+    h("button", { onclick: pickMusic }, p.music.url ? "Change song" : "Add a song"),
+    p.music.url ? h("p", { class: "hint" }, `Cut to ${p.music.name}`) : h("p", { class: "hint" }, "The cuts will land on the beat."),
+    h("div", { class: "lbl" }, "Length"),
+    choice({ 15: "15s", 24: "24s", 30: "30s", 45: "45s" }, String(p.fit.target), (v) => redo(() => (p.fit.target = +v))()),
+    footage < p.fit.target && h("p", { class: "hint" }, `You only filmed ${fmtDur(footage)}, so this length plays in slow motion.`),
+    h("div", { class: "lbl" }, "Not quite right?"),
+    h("div", { class: "seg-btns" },
+      h("button", { onclick: redo(() => { for (const c of p.clips) if (c.auto) { c.auto.rotate = (c.auto.rotate + 90) % 360; reframe(c); } }) }, "Turn it"),
+      h("button", { onclick: redo(() => (p.fit.seed = Math.random() + 0.1)) }, "New cut"),
+      h("button", { onclick: redo(() => {
+        const plain = { brightness: 100, contrast: 100, saturation: 100, warmth: 0 };
+        const isPlain = p.look.contrast === 100 && p.look.brightness === 100;
+        Object.assign(p.look, isPlain ? p.clips[p.clips.length - 1].auto.look : plain);
+      }) }, p.look.contrast === 100 && p.look.brightness === 100 ? "Fix colour" : "Original colour")
+    ),
+    h("button", { class: "ghost", onclick: () => { setPlaying(false); setStep("start"); } }, "Start with another video"),
+  ].filter(Boolean));
+}
+$("autoInput").onchange = (e) => { autoEdit([...e.target.files]); e.target.value = ""; };
+$("autoCancel").onclick = () => { if (autoSignal) autoSignal.cancelled = true; };
+$("modeBtn").onclick = () => { if (!exporting) setSimple(!simple()); };
+
 // ---------- boot ----------
+setSimple(true);
 renderMedia();
 renderTimeline();
 renderInspector();
-window.__reelcut = { p, get tl() { return tl; }, seek, addClips }; // handy for debugging
+window.__reelcut = { p, get tl() { return tl; }, seek, addClips, autoEdit }; // handy for debugging

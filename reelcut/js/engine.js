@@ -123,6 +123,18 @@ function cutTimes(main, minShots, fit, marks, drop) {
   return out.length - 1 >= minShots ? out : cuts;
 }
 
+/** Within its share of the footage, start a shot where the hand is really drawing. */
+function bestMoment(clip, lo, hi, even, seed) {
+  let best = even, top = 0.5;
+  for (const m of clip.auto?.good || []) {
+    if (m.t < lo || m.t > hi) continue;
+    // the seed shuffles equally good moments, for "New cut"
+    const luck = seed ? Math.abs(Math.sin((m.t + 1) * 12.9898 * seed)) * 0.4 : -0.05 * Math.abs(m.t - even) / (hi - lo + 0.01);
+    if (m.score > 0.4 && m.score + luck > top) { top = m.score + luck; best = m.t; }
+  }
+  return best;
+}
+
 /**
  * Jump-cut plan: spread short shots across the footage in order, so the
  * drawing still progresses but each shot plays at a watchable speed.
@@ -139,7 +151,10 @@ function planCuts(clips, budget, p, t0) {
   const n = cuts.length - 1;
 
   // share the shots out between clips by length, at least one each
-  const lens = clips.map((c) => clipSrcLen(c) - (c === lastClip ? hold : 0));
+  // a short clean ending is slowed down to fill the hold (the page isn't moving)
+  const clear = lastClip.auto?.clear && lastClip.out === lastClip.auto.out ? lastClip.auto.clear : 0;
+  const holdSrc = clear ? Math.min(hold, clear) : hold;
+  const lens = clips.map((c) => clipSrcLen(c) - (c === lastClip ? holdSrc : 0));
   const sum = lens.reduce((a, b) => a + b, 0);
   const counts = clips.map(() => 1);
   for (let left = n - clips.length; left > 0; left--) {
@@ -156,13 +171,14 @@ function planCuts(clips, budget, p, t0) {
       const speed = Math.max(0.25, Math.min(fit.cutSpeed, slot / dur));
       const src = Math.min(lens[i], dur * speed);
       // first shot starts at the clip's start, last one finishes at its end
-      const from = Math.min(end - src, clip.in + j * slot + Math.max(0, slot - src) * (k > 1 ? j / (k - 1) : 1));
+      const even = Math.min(end - src, clip.in + j * slot + Math.max(0, slot - src) * (k > 1 ? j / (k - 1) : 1));
+      const from = bestMoment(clip, clip.in + j * slot, Math.min(end, clip.in + (j + 1) * slot) - src, even, fit.seed || 0);
       out.push({ clip, from, to: from + src, dur, speed, zoom: fit.punch && out.length % 2 ? 1.3 : 1 });
     }
   });
   const rest = budget - cuts[n];
   if (rest > 0.05) {
-    const src = Math.min(rest, clipSrcLen(lastClip));
+    const src = Math.min(rest, holdSrc);
     out.push({ clip: lastClip, from: lastClip.out - src, to: lastClip.out, dur: rest, speed: src / rest, zoom: 1, hold: true });
   }
   return out;
