@@ -22,6 +22,8 @@ The first screen: drop in a drawing video and it edits itself. It samples about 
 
 Add a title and paste a script: it is split into short captions, timed to reading speed, and the video gets longer (up to 60s) if the script needs it.
 
+Add a song and it lines itself up: every possible start is scored on how many hits land on cuts, how loud that part is and whether the drop falls mid-video, then each cut is nudged onto the nearest strong hit.
+
 The result uses the Paint with me rhythm below. *Turn it*, *New cut* and *Original colour* fix a wrong guess; *Edit by hand* opens the full editor with the same project.
 
 ## Paint with me style
@@ -63,7 +65,7 @@ Then open http://localhost:8080. Any static host (GitHub Pages, Netlify, Render 
 index.html, style.css
 js/engine.js     timeline model and frame renderer (shared by preview and export)
 js/exporter.js   WebCodecs + MP4 export, MediaRecorder fallback, music mixdown
-js/beats.js      note and drop detection for cutting on the music
+js/beats.js      note, loudness and drop detection for cutting on the music
 js/auto.js       works out the edit by watching the footage
 js/app.js        editor UI
 vendor/          mp4-muxer 5.2.2 (MIT)

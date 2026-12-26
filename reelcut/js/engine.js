@@ -47,7 +47,7 @@ export function defaultProject() {
     },
     style: { text: "sketch", capSize: 0.072, accent: "#d98b4a", bg: "#f4ede1" },
     look: { brightness: 100, contrast: 100, saturation: 100, warmth: 0 },
-    music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5, snap: true, onsets: [], drop: null },
+    music: { name: "", url: "", volume: 0.8, offset: 0, fadeIn: 0.5, fadeOut: 1.5, snap: true, auto: true, part: 0, onsets: [], hits: [], loud: [], duration: 0, drop: null },
   };
 }
 
@@ -132,6 +132,44 @@ export function buildTimeline(p) {
   return { segs, total: t, procStart, procEnd, srcTotal, autoSpeed, lastClip: clips[clips.length - 1] || null };
 }
 
+/**
+ * Auto sync: where to start the song so it fits the cuts. Tries every start
+ * and scores hits landing on cuts, a loud section, and the drop landing
+ * mid-video. Returns starts in seconds, best first, at least 4s apart.
+ */
+export function songParts(p) {
+  const m = p.music;
+  const { segs, total } = buildTimeline({ ...p, music: { ...m, snap: false } });
+  const cuts = segs.slice(1).map((s, i) => ({ t: s.start, reach: Math.min(0.3, 0.4 * Math.min(s.dur, segs[i].dur)), w: 1 }));
+  if (!m.onsets.length || !total) return [0];
+  // the finished drawing appearing should land on something big
+  if (cuts.length) cuts[cuts.length - 1].w = 3;
+  const weight = cuts.reduce((n, c) => n + c.w, 0) || 1;
+  const all = [];
+  const room = Math.max(0, m.duration - total);
+  for (let off = 0; off <= room; off += 0.05) {
+    let fit = 0, i = 0;
+    for (const c of cuts) {
+      const at = c.t + off;
+      while (i < m.onsets.length && m.onsets[i] < at - c.reach) i++;
+      let best = 0;
+      for (let k = i; k < m.onsets.length && m.onsets[k] <= at + c.reach; k++) best = Math.max(best, m.hits[k] * (1 - 0.7 * Math.abs(m.onsets[k] - at) / c.reach));
+      fit += best * c.w;
+    }
+    const part = m.loud.slice(Math.floor(off * 2), Math.ceil((off + total) * 2));
+    const loud = part.reduce((a, b) => a + b, 0) / (part.length || 1);
+    const drop = m.drop == null ? 0 : Math.max(0, 1 - Math.abs((m.drop - off) / total - 0.45) / 0.2);
+    all.push({ off: +off.toFixed(2), score: (1.6 * fit) / weight + 0.5 * loud + 0.35 * drop });
+  }
+  all.sort((a, b) => b.score - a.score);
+  const parts = [];
+  for (const a of all) {
+    if (parts.length === 6) break;
+    if (parts.every((x) => Math.abs(x - a.off) >= 4)) parts.push(a.off);
+  }
+  return parts;
+}
+
 /** Cut times for jump-cut mode, relative to the start of the process, ending at `main`. */
 function cutTimes(main, minShots, fit, marks, drop) {
   const cuts = [0];
@@ -148,8 +186,12 @@ function cutTimes(main, minShots, fit, marks, drop) {
   const snapped = [0];
   for (let i = 1; i <= last; i++) {
     const reach = Math.min(0.5, 0.45 * Math.min(cuts[i] - cuts[i - 1], (cuts[i + 1] ?? Infinity) - cuts[i]));
-    let best = cuts[i], d = reach;
-    for (const m of marks) if (Math.abs(m - cuts[i]) < d) { d = Math.abs(m - cuts[i]); best = m; }
+    // prefer hard hits over soft ones that happen to be a little closer
+    let best = cuts[i], top = 0;
+    for (const m of marks) {
+      const s = (0.3 + m.hit) * (1 - Math.abs(m.t - cuts[i]) / reach);
+      if (s > top) { top = s; best = m.t; }
+    }
     if (best - snapped[snapped.length - 1] >= gap) snapped.push(best);
   }
   // the drop always gets a cut: move the closest one onto it
@@ -186,7 +228,7 @@ function planCuts(clips, budget, p, t0) {
   const hold = Math.min(fit.hold, clipSrcLen(lastClip) * 0.5, budget * 0.4);
   const on = music.url && music.snap;
   const rel = (x) => x - music.offset - t0;
-  const marks = on ? music.onsets.map(rel).filter((x) => x > 0 && x < budget) : [];
+  const marks = on ? music.onsets.map((x, i) => ({ t: rel(x), hit: music.hits[i] ?? 0.5 })).filter((m) => m.t > 0 && m.t < budget) : [];
   const cuts = cutTimes(budget - hold, clips.length, fit, marks, on && music.drop != null ? rel(music.drop) : null);
   const n = cuts.length - 1;
 

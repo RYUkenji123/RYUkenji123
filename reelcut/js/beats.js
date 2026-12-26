@@ -24,7 +24,11 @@ function fftMag(re, im) {
   }
 }
 
-/** @returns {{onsets: number[], drop: number|null}} times in seconds */
+/**
+ * @returns {{onsets: number[], hits: number[], loud: number[], duration: number, drop: number|null}}
+ * Times in seconds; `hits` is how hard each onset lands (0-1), `loud` the
+ * loudness (0-1) of each half second.
+ */
 export function findBeats(samples, sampleRate) {
   const step = Math.max(1, Math.floor(sampleRate / 16000));
   const sr = sampleRate / step, hop = 256;
@@ -56,7 +60,7 @@ export function findBeats(samples, sampleRate) {
   const time = (f) => (f * hop + N / 2) / sr;
 
   // peaks that stand out from their surroundings, at least 0.12s apart
-  const onsets = [];
+  const onsets = [], power = [];
   const r = Math.round((0.4 * sr) / hop), gap = 0.12;
   for (let f = 2; f < frames - 2; f++) {
     if (flux[f] < flux[f - 1] || flux[f] < flux[f + 1] || flux[f] < flux[f - 2] || flux[f] < flux[f + 2]) continue;
@@ -65,6 +69,7 @@ export function findBeats(samples, sampleRate) {
     if (flux[f] < (sum / n) * 1.5 || flux[f] < 1) continue;
     if (onsets.length && time(f) - onsets[onsets.length - 1] < gap) continue;
     onsets.push(+time(f).toFixed(3));
+    power.push(flux[f]);
   }
 
   // drop: mean level of the next second minus the previous one
@@ -75,5 +80,13 @@ export function findBeats(samples, sampleRate) {
     const after = (pre[f + w] - pre[f]) / w, before = (pre[f] - pre[f - w]) / w;
     if (time(f) > 2 && after > -30 && before > -60 && after - before > best) { best = after - before; drop = +time(f).toFixed(3); }
   }
-  return { onsets, drop };
+  const top = [...power].sort((a, b) => a - b)[Math.floor(power.length * 0.95)] || 1;
+  const hits = power.map((x) => +Math.min(1, x / top).toFixed(3));
+  const loud = [], half = sr / hop / 2;
+  for (let i = 0; (i + 1) * half <= frames; i++) {
+    const a = Math.floor(i * half), b = Math.floor((i + 1) * half);
+    loud.push((pre[b] - pre[a]) / (b - a));
+  }
+  const max = Math.max(-60, ...loud);
+  return { onsets, hits, loud: loud.map((x) => +Math.max(0, 1 + (x - max) / 25).toFixed(3)), duration: samples.length / sampleRate, drop };
 }

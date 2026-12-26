@@ -1,6 +1,6 @@
 import {
   FORMATS, TEXT_STYLES, RECIPES, defaultProject, buildTimeline, segAt, srcTimeFor,
-  wantedTimes, renderFrame, fmtDur, clipSrcLen, layScript, scriptTime,
+  wantedTimes, renderFrame, fmtDur, clipSrcLen, songParts, layScript, scriptTime,
 } from "./engine.js";
 import { exportVideo, canFastExport, decodeMusic } from "./exporter.js";
 import { findBeats } from "./beats.js";
@@ -60,7 +60,7 @@ const selClip = () => p.clips.find((c) => c.id === selId) || null;
 
 function saveSettings() {
   const { clips, finalArt, reference, ...rest } = p;
-  const music = { ...p.music, url: "", name: "", onsets: [], drop: null };
+  const music = { ...p.music, url: "", name: "", offset: 0, part: 0, onsets: [], hits: [], loud: [], drop: null };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...rest, music }));
   } catch {}
@@ -76,7 +76,26 @@ function loadSettings() {
 }
 
 let saveTimer = 0;
+// Line the song up with the cuts again whenever the cuts change.
+let syncKey = "", parts = [0];
+function syncSong() {
+  const m = p.music;
+  if (!m.url || !m.auto || !m.onsets.length) return;
+  const { segs, total } = buildTimeline({ ...p, music: { ...m, snap: false } });
+  const key = [m.url, total, ...segs.map((s) => s.start.toFixed(2))].join();
+  if (key !== syncKey) { syncKey = key; parts = songParts(p); }
+  m.offset = parts[m.part % parts.length];
+  if ($("songNote")) $("songNote").textContent = songNote();
+}
+function songNote() {
+  const m = p.music;
+  if (!m.url) return "It picks the best part of the song and syncs it to the cuts.";
+  if (!m.onsets.length) return `${m.name} is added.`;
+  return m.auto ? `${m.name} is synced to your cuts, starting at ${fmtClock(m.offset)}.` : `${m.name} plays from ${fmtClock(m.offset)}.`;
+}
+
 function changed({ inspector = false, media = false } = {}) {
+  syncSong();
   tl = buildTimeline(p);
   t = clamp(t, 0, Math.max(0, tl.total - 0.001));
   renderTimeline();
@@ -215,7 +234,8 @@ async function analyseMusic() {
   const m = p.music, url = m.url;
   m.onsets = [];
   m.drop = null;
-  m.offset = 0; // a new song starts from its beginning
+  Object.assign(m, { offset: 0, part: 0, auto: true });
+  syncKey = "";
   try {
     const buf = await decodeMusic(url);
     if (m.url !== url) return; // replaced while decoding
@@ -632,9 +652,11 @@ function musicView() {
   return [
     h("div", { class: "card" }, h("b", {}, m.name)),
     slider({ label: "Volume", min: 0, max: 1, step: 0.01, value: m.volume, fmt: (v) => `${Math.round(v * 100)}%`, oninput: (v) => { m.volume = v; changed(); } }),
-    slider({ label: "Start the song at", min: 0, max: Math.max(1, musicEl.duration || 300), step: 0.05, value: m.offset, fmt: fmtClock, oninput: (v) => { m.offset = v; changed(); syncMusic(true); } }),
+    toggle("Line the song up with the cuts", m.auto, (v) => { m.auto = v; changed({ inspector: true }); syncMusic(true); }),
+    slider({ label: "Start the song at", min: 0, max: Math.max(1, musicEl.duration || 300), step: 0.05, value: m.offset, fmt: fmtClock, oninput: (v) => { m.auto = false; m.offset = v; changed(); syncMusic(true); } }),
     m.drop != null && h("div", { class: "note" }, `This song drops at ${fmtClock(m.drop)}.`),
     m.drop != null && h("button", { style: "width:100%;margin-bottom:12px", onclick: () => {
+      m.auto = false;
       m.offset = Math.max(0, +(m.drop - tl.total * 0.47).toFixed(2)); // just before halfway
       changed({ inspector: true });
       seek(Math.max(0, m.drop - m.offset - 2));
@@ -842,7 +864,10 @@ function renderAuto() {
   $("autoDone").replaceChildren(...[
     h("button", { class: "primary big", onclick: () => $("exportBtn").click() }, "Save video"),
     h("button", { onclick: pickMusic }, p.music.url ? "Change song" : "Add a song"),
-    p.music.url ? h("p", { class: "hint" }, `Cut to ${p.music.name}`) : h("p", { class: "hint" }, "The cuts will land on the beat."),
+    h("p", { class: "hint", id: "songNote" }, songNote()),
+    p.music.url && p.music.onsets.length > 0 && h("div", { class: "seg-btns" },
+      (parts.length > 1 || !p.music.auto) && h("button", { onclick: redo(() => { p.music.part = p.music.auto ? p.music.part + 1 : 0; p.music.auto = true; }) }, p.music.auto ? "Try another part" : "Sync it again"),
+      h("button", { onclick: redo(() => { p.music.auto = false; p.music.offset = 0; }) }, "Play from the start")),
     h("label", { class: "lbl", for: "autoTitle" }, "Title at the start"),
     titleBox,
     h("label", { class: "lbl", for: "autoScript" }, "Your script"),
